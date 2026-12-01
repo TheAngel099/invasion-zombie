@@ -5,7 +5,7 @@ author: TheAngelSAF
 description: Plugin de invasión y supervivencia zombie creado por TheAngelSAF
 api-version: '1.20'
 depend: [Vault]
-softdepend: [MythicMobs, PlaceholderAPI, Essentials, EssentialsSpawn, Multiverse-Core]
+softdepend: [MythicMobs, PlaceholderAPI, Essentials, EssentialsSpawn, Multiverse-Core, Oraxen]
 commands:
   invasion:
     description: Comando principal para gestionar las invasiones

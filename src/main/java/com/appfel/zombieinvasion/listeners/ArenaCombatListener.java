@@ -82,6 +82,14 @@ public class ArenaCombatListener implements Listener {
                 if (plugin.getZombieVariantManager() != null) {
                     plugin.getZombieVariantManager().handleAttack(zombie, player, event);
                 }
+                if (plugin.getInvasionManager().getActiveZombies().contains(zombie.getUniqueId())
+                        || plugin.getInvasionManager().isBoss(zombie.getUniqueId())) {
+                    if (plugin.getRoundModifierManager() != null
+                            && plugin.getRoundModifierManager().getActiveModifier(player.getUniqueId()) == com.appfel.zombieinvasion.modifier.ModifierType.RESISTANCE_II) {
+                        double reduction = Math.min(0.80, Math.max(0.0, plugin.getRoundModifierManager().getCardValue(com.appfel.zombieinvasion.modifier.ModifierType.RESISTANCE_II)));
+                        event.setDamage(event.getDamage() * (1.0 - reduction));
+                    }
+                }
                 if (plugin.getInvasionManager().getActiveZombies().contains(zombie.getUniqueId())) {
                     if (zombie.getPersistentDataContainer().has(InvasionKeys.DEBUFF_TYPE, PersistentDataType.STRING)) {
                         String debuff = zombie.getPersistentDataContainer().get(InvasionKeys.DEBUFF_TYPE, PersistentDataType.STRING);
@@ -188,6 +196,22 @@ public class ArenaCombatListener implements Listener {
                                 } finally {
                                     isProcessingPackEffect = false;
                                 }
+                            }
+                        }
+                    }
+
+                    // Modificadores de Ronda (Fuerza II / Furia Crítica)
+                    if (plugin.getRoundModifierManager() != null) {
+                        var mod = plugin.getRoundModifierManager().getActiveModifier(attackerPlayer.getUniqueId());
+                        if (mod == com.appfel.zombieinvasion.modifier.ModifierType.STRENGTH_II) {
+                            double bonus = Math.max(0.0, plugin.getRoundModifierManager().getCardValue(mod));
+                            event.setDamage(event.getDamage() * (1.0 + bonus));
+                        } else if (mod == com.appfel.zombieinvasion.modifier.ModifierType.CRITICAL_FURY) {
+                            double chance = Math.min(1.0, Math.max(0.0, plugin.getRoundModifierManager().getCardValue(mod)));
+                            if (Math.random() < chance) {
+                                event.setDamage(event.getDamage() * 1.65);
+                                event.getEntity().getWorld().spawnParticle(org.bukkit.Particle.CRIT, event.getEntity().getLocation().add(0, 1.0, 0), 8);
+                                attackerPlayer.playSound(attackerPlayer.getLocation(), Sound.ENTITY_PLAYER_ATTACK_CRIT, 0.7f, 1.4f);
                             }
                         }
                     }
@@ -398,6 +422,19 @@ public class ArenaCombatListener implements Listener {
 
                 if (plugin.getPowerUpManager() != null && plugin.getPowerUpManager().isDoublePointsActive()) {
                     points *= 2;
+                }
+                if (plugin.getRoundModifierManager() != null) {
+                    var killMod = plugin.getRoundModifierManager().getActiveModifier(killer.getUniqueId());
+                    if (killMod == com.appfel.zombieinvasion.modifier.ModifierType.ZCOIN_SURGE) {
+                        double bonus = Math.max(0.0, plugin.getRoundModifierManager().getCardValue(killMod));
+                        points = (int) Math.round(points * (1.0 + bonus));
+                    } else if (killMod == com.appfel.zombieinvasion.modifier.ModifierType.VAMPIRISM) {
+                        double heal = Math.max(0.5, plugin.getRoundModifierManager().getCardValue(killMod));
+                        var attr = killer.getAttribute(org.bukkit.attribute.Attribute.GENERIC_MAX_HEALTH);
+                        double maxHp = attr != null ? attr.getValue() : 20.0;
+                        killer.setHealth(Math.min(maxHp, killer.getHealth() + heal));
+                        killer.getWorld().spawnParticle(org.bukkit.Particle.HEART, killer.getLocation().add(0, 1.2, 0), 2, 0.2, 0.2, 0.2, 0.02);
+                    }
                 }
                 plugin.getInvasionManager().addZCoins(killer, points, "Baja de Enemigo");
             }

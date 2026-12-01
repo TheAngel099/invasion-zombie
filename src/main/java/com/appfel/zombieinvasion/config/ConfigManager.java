@@ -44,6 +44,9 @@ public class ConfigManager {
     private FileConfiguration mysteryBoxConfig;
     private File mysteryBoxFile;
 
+    private FileConfiguration modifiersConfig;
+    private File modifiersFile;
+
     public ConfigManager(ZombieInvasionPlugin plugin) {
         this.plugin = plugin;
     }
@@ -84,6 +87,10 @@ public class ConfigManager {
             // 7. Caja Misteriosa (mysterybox.yml)
             mysteryBoxFile = setupConfigFile("mysterybox.yml");
             mysteryBoxConfig = loadWithDefaults(mysteryBoxFile, "mysterybox.yml");
+
+            // 8. Modificadores de Ronda (modifiers.yml)
+            modifiersFile = setupConfigFile("modifiers.yml");
+            modifiersConfig = loadWithDefaults(modifiersFile, "modifiers.yml");
 
             plugin.getLogger().info("[ConfigManager] Todos los archivos .yml han sido cargados y estructurados correctamente.");
         } catch (Throwable t) {
@@ -166,6 +173,14 @@ public class ConfigManager {
             mysteryBoxConfig = loadWithDefaults(mysteryBoxFile, "mysterybox.yml");
         }
         return mysteryBoxConfig;
+    }
+
+    public FileConfiguration getModifiersConfig() {
+        if (modifiersConfig == null) {
+            modifiersFile = setupConfigFile("modifiers.yml");
+            modifiersConfig = loadWithDefaults(modifiersFile, "modifiers.yml");
+        }
+        return modifiersConfig;
     }
 
     /**

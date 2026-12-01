@@ -432,6 +432,9 @@ public class InvasionManager {
         if (p == null || !p.isOnline()) return;
         clearPlayerInvasionItems(p);
         clearPlayerCombatEffects(p);
+        if (plugin.getRoundModifierManager() != null) {
+            plugin.getRoundModifierManager().onPlayerRemoved(p.getUniqueId());
+        }
         refreshPlayerVisibility(p);
 
         Location targetLoc = p.getRespawnLocation();
@@ -887,6 +890,9 @@ public class InvasionManager {
 
         clearPlayerInvasionItems(p);
         clearPlayerCombatEffects(p);
+        if (plugin.getRoundModifierManager() != null) {
+            plugin.getRoundModifierManager().onPlayerRemoved(id);
+        }
         refreshPlayerVisibility(p);
 
         if (lobbyBossBar != null) lobbyBossBar.removePlayer(p);
@@ -1689,6 +1695,9 @@ public class InvasionManager {
                         livesText = sbConfig != null ? sbConfig.getString("lives-format.last-life", "<red><b>1</b></red> <dark_red><b>[¡ÚLTIMA VIDA!]</b></dark_red>") : "<red><b>1</b></red> <dark_red><b>[¡ÚLTIMA VIDA!]</b></dark_red>";
                     } else {
                         String multi = sbConfig != null ? sbConfig.getString("lives-format.multiple", "<green><b>%amount%</b></green> <dark_gray>(❤❤❤)</dark_gray>") : "<green><b>%amount%</b></green> <dark_gray>(❤❤❤)</dark_gray>";
+                        if (lives > 3 && multi.contains("❤❤❤")) {
+                            multi = multi.replace("❤❤❤", "❤".repeat(Math.min(lives, 8)));
+                        }
                         livesText = multi.replace("%amount%", String.valueOf(lives));
                     }
 
@@ -1871,6 +1880,7 @@ public class InvasionManager {
                 broadcastToArena(arena, "<gradient:#ff0844:#ffb199>━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━</gradient>");
             }
             
+            int completedRound = currentRound;
             currentRound++;
             
             if (!plugin.getMobsConfig().contains("rounds." + currentRound)) {
@@ -1878,14 +1888,29 @@ public class InvasionManager {
                 return;
             }
             
+            if (nextRoundTask != null) {
+                nextRoundTask.cancel();
+                nextRoundTask = null;
+            }
+
+            if (plugin.getRoundModifierManager() != null && plugin.getRoundModifierManager().shouldTriggerAfter(completedRound)) {
+                ArenaData currentArena = getArenaData();
+                if (currentArena != null) {
+                    broadcastToArena(currentArena, "<gradient:#f7971e:#ffd200><b>[⚡]</b></gradient> <yellow>¡Draft de Modificadores abierto! Tienes </yellow><gold><b>" + plugin.getRoundModifierManager().getConfig().durationSeconds() + " segundos</b></gold><yellow> para elegir.</yellow>");
+                }
+                plugin.getRoundModifierManager().startDraft(completedRound, () -> {
+                    if (invasionActive) {
+                        startRound();
+                    }
+                });
+                return;
+            }
+
             ArenaData currentArena = getArenaData();
             if (currentArena != null) {
                 broadcastToArena(currentArena, "<gradient:#f6d365:#fda085><b>[⏱]</b></gradient> <yellow>La siguiente ronda comenzará en </yellow><red><b>10 segundos</b></red><yellow>...</yellow>");
             }
             
-            if (nextRoundTask != null) {
-                nextRoundTask.cancel();
-            }
             nextRoundTask = new BukkitRunnable() {
                 @Override
                 public void run() {
@@ -2278,6 +2303,9 @@ public class InvasionManager {
 
     public void stopInvasion() {
         invasionActive = false;
+        if (plugin.getRoundModifierManager() != null) {
+            plugin.getRoundModifierManager().onMatchEnd();
+        }
         
         if (roundTimerTask != null) {
             roundTimerTask.cancel();
@@ -2424,6 +2452,9 @@ public class InvasionManager {
                 playerLives.remove(id);
                 participants.remove(id);
                 clearPlayerCombatEffects(p);
+                if (plugin.getRoundModifierManager() != null) {
+                    plugin.getRoundModifierManager().onPlayerRemoved(id);
+                }
                 refreshPlayerVisibility(p);
 
                 ArenaData arena = getArenaData();
@@ -2465,11 +2496,22 @@ public class InvasionManager {
                 p.removePotionEffect(org.bukkit.potion.PotionEffectType.INVISIBILITY);
                 ArenaData arena = getArenaData();
                 if (arena != null) {
-                    broadcastToArena(arena, "<gradient:#ff416c:#ff4b2b><b>❤ " + p.getName() + "</b> ha caído en combate. <dark_gray>(" + lives + "/3 vidas restantes)</dark_gray></gradient>");
+                    broadcastToArena(arena, "<gradient:#ff416c:#ff4b2b><b>❤ " + p.getName() + "</b> ha caído en combate. <dark_gray>(" + lives + " vidas restantes)</dark_gray></gradient>");
                 }
                 updateScoreboard();
             }
         }
+    }
+
+    public int grantExtraLife(UUID uuid, int amount, int maxTotalLives) {
+        int current = playerLives.getOrDefault(uuid, 0);
+        int next = current + Math.max(1, amount);
+        if (maxTotalLives > 0) {
+            next = Math.min(maxTotalLives, next);
+        }
+        playerLives.put(uuid, next);
+        updateScoreboard();
+        return next;
     }
 
     public boolean isInvasionActive() { return invasionActive; }

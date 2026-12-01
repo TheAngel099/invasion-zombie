@@ -86,6 +86,9 @@ public class ArenaPlayerListener implements Listener {
                     Bukkit.getScheduler().runTaskLater(plugin, () -> {
                         if (p.isOnline() && plugin.getInvasionManager().isInvasionActive() && plugin.getInvasionManager().hasRemainingLives(p)) {
                             p.teleport(spawnLoc);
+                            if (plugin.getRoundModifierManager() != null) {
+                                plugin.getRoundModifierManager().reapplyTrackedPotionEffects(p);
+                            }
                         }
                     }, 1L);
                 }

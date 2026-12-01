@@ -40,6 +40,7 @@ public class ZombieInvasionPlugin extends JavaPlugin {
     private com.appfel.zombieinvasion.leaderboard.TopGlobalGui topGlobalGui;
     private com.appfel.zombieinvasion.leaderboard.LeaderboardHologramManager leaderboardHologramManager;
     private com.appfel.zombieinvasion.leaderboard.TopCommandHandler topCommandHandler;
+    private com.appfel.zombieinvasion.modifier.RoundModifierManager roundModifierManager;
 
     @Override
     public void onEnable() {
@@ -74,6 +75,7 @@ public class ZombieInvasionPlugin extends JavaPlugin {
         this.leaderboardHologramManager = new com.appfel.zombieinvasion.leaderboard.LeaderboardHologramManager(this, this.statsCacheService);
         this.topCommandHandler = new com.appfel.zombieinvasion.leaderboard.TopCommandHandler(this, this.statsCacheService, this.topGlobalGui, this.leaderboardHologramManager);
         this.powerUpManager = new com.appfel.zombieinvasion.powerup.PowerUpManager(this);
+        this.roundModifierManager = new com.appfel.zombieinvasion.modifier.RoundModifierManager(this);
         this.invasionManager = new InvasionManager(this);
         this.invasionManager.purgeArenaMonsters();
         this.invasionManager.purgeArenaHolograms(false);
@@ -88,6 +90,7 @@ public class ZombieInvasionPlugin extends JavaPlugin {
         getServer().getPluginManager().registerEvents(new ArenaPlayerListener(this), this);
         getServer().getPluginManager().registerEvents(new ArenaMenuListener(this), this);
         getServer().getPluginManager().registerEvents(new ArenaInteractionListener(this), this);
+        getServer().getPluginManager().registerEvents(new com.appfel.zombieinvasion.modifier.ModifierDraftListener(this, this.roundModifierManager), this);
         getServer().getPluginManager().registerEvents(this.leaderboardHologramManager, this);
         com.appfel.zombieinvasion.commands.InvasionCommand invasionCmd = new com.appfel.zombieinvasion.commands.InvasionCommand(this);
         if (getCommand("invasion") != null) {
@@ -132,7 +135,7 @@ public class ZombieInvasionPlugin extends JavaPlugin {
                             p.sendMessage(ColorUtil.colorize("&c[!] Como espectador no puedes salir del radio de la arena."));
                         }
                     }
-                    
+
                     // 2. Expulsar a los participantes vivos que hayan salido de los límites de la arena
                     for (UUID pid : new ArrayList<>(invasionManager.getParticipants())) {
                         Player p = Bukkit.getPlayer(pid);
@@ -191,6 +194,9 @@ public class ZombieInvasionPlugin extends JavaPlugin {
         if (zombieVariantManager != null) {
             zombieVariantManager.cleanup();
         }
+        if (roundModifierManager != null) {
+            roundModifierManager.onMatchEnd();
+        }
         if (leaderboardHologramManager != null) {
             leaderboardHologramManager.cleanup();
         }
@@ -231,6 +237,9 @@ public class ZombieInvasionPlugin extends JavaPlugin {
 
         if (invasionManager != null) {
             invasionManager.invalidateArenaCache();
+        }
+        if (roundModifierManager != null) {
+            roundModifierManager.reloadConfig();
         }
 
         if (zombieVariantManager != null) {
@@ -305,5 +314,9 @@ public class ZombieInvasionPlugin extends JavaPlugin {
 
     public com.appfel.zombieinvasion.leaderboard.TopCommandHandler getTopCommandHandler() {
         return topCommandHandler;
+    }
+
+    public com.appfel.zombieinvasion.modifier.RoundModifierManager getRoundModifierManager() {
+        return roundModifierManager;
     }
 }

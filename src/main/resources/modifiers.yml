@@ -1,0 +1,163 @@
+# ==============================================================================
+# ZombieInvasion - Draft de Modificadores entre Rondas (v1.3.0)
+# Compatible con Oraxen + Resource Pack propio y fallback automático a Vanilla.
+# ==============================================================================
+
+enabled: true
+
+# Rondas al finalizar las cuales se abre el Draft (justo antes de las rondas 5, 10, 15 y 20)
+trigger-rounds:
+  - 4
+  - 9
+  - 14
+  - 19
+
+# Duración máxima de la pausa de selección (en segundos)
+duration-seconds: 10
+
+# Tope máximo de vidas totales acumulables (0 = sin límite fijo)
+max-total-lives: 6
+
+gui:
+  rows: 6
+  # Puedes usar etiquetas Unicode/glifos de tu Resource Pack (ej. "<shift:-8>...") en title
+  title: "<gradient:#f7971e:#ffd200><b>⚡ ELIGE TU MODIFICADOR ⚡</b></gradient>"
+  # Título usado automáticamente si Oraxen no está instalado
+  fallback-title: "<gradient:#f7971e:#ffd200><b>⚡ ELIGE TU MODIFICADOR ⚡</b></gradient>"
+  # Slots donde se muestran las 3 cartas aleatorias
+  card-slots:
+    - 20
+    - 22
+    - 24
+  # Slot del botón obligatorio para rechazar modificadores
+  opt-out-slot: 49
+  # Slot del indicador visual de cuenta regresiva dentro de la GUI
+  timer-slot: 4
+  filler:
+    material: BLACK_STAINED_GLASS_PANE
+    custom-model-data: 0
+    oraxen-id: ""
+
+opt-out:
+  oraxen-id: ""
+  material: BARRIER
+  custom-model-data: 0
+  name: "<red><b>No usar modificadores</b></red>"
+  lore:
+    - "<gray>Salta esta selección y juega el siguiente"
+    - "<gray>tramo sin modificadores temporales."
+    - ""
+    - "<yellow>▶ Clic para continuar sin mejora</yellow>"
+
+cards:
+  strength_ii:
+    enabled: true
+    oraxen-id: ""
+    material: BLAZE_POWDER
+    custom-model-data: 0
+    value: 0.40
+    name: "<gradient:#ff416c:#ff4b2b><b>⚔ Fuerza II</b></gradient>"
+    lore:
+      - "<gray>Aumenta el daño infligido contra"
+      - "<gray>zombies y jefes en un <red><b>+40%</b></red>."
+      - "<dark_gray>Duración: hasta la siguiente selección</dark_gray>"
+      - ""
+      - "<yellow>▶ Clic para elegir</yellow>"
+
+  resistance_ii:
+    enabled: true
+    oraxen-id: ""
+    material: SHIELD
+    custom-model-data: 0
+    value: 0.30
+    name: "<gradient:#00c6ff:#0072ff><b>🛡 Resistencia II</b></gradient>"
+    lore:
+      - "<gray>Reduce el daño recibido de"
+      - "<gray>enemigos en un <aqua><b>30%</b></aqua>."
+      - "<dark_gray>Duración: hasta la siguiente selección</dark_gray>"
+      - ""
+      - "<yellow>▶ Clic para elegir</yellow>"
+
+  extra_life:
+    enabled: true
+    oraxen-id: ""
+    material: TOTEM_OF_UNDYING
+    custom-model-data: 0
+    value: 1.0
+    name: "<gradient:#f7971e:#ffd200><b>❤ +1 Vida Extra</b></gradient>"
+    lore:
+      - "<gray>Suma <gold><b>+1 vida</b></gold> a tu contador actual."
+      - "<green>✔ Único modificador acumulable entre rondas</green>"
+      - "<dark_gray>Se conserva hasta perderla o fin de partida</dark_gray>"
+      - ""
+      - "<yellow>▶ Clic para elegir</yellow>"
+
+  speed_ii:
+    enabled: true
+    oraxen-id: ""
+    material: FEATHER
+    custom-model-data: 0
+    value: 1.0
+    name: "<gradient:#43e97b:#38f9d7><b>⚡ Velocidad II</b></gradient>"
+    lore:
+      - "<gray>Otorga <aqua><b>Velocidad II</b></aqua> constante"
+      - "<gray>protegida ante muertes o leche."
+      - "<dark_gray>Duración: hasta la siguiente selección</dark_gray>"
+      - ""
+      - "<yellow>▶ Clic para elegir</yellow>"
+
+  regeneration_i:
+    enabled: true
+    oraxen-id: ""
+    material: GOLDEN_APPLE
+    custom-model-data: 0
+    value: 0.0
+    name: "<gradient:#ff9a9e:#fecfef><b>✚ Regeneración</b></gradient>"
+    lore:
+      - "<gray>Otorga <light_purple><b>Regeneración I</b></light_purple> constante"
+      - "<gray>protegida ante muertes o leche."
+      - "<dark_gray>Duración: hasta la siguiente selección</dark_gray>"
+      - ""
+      - "<yellow>▶ Clic para elegir</yellow>"
+
+  vampirism:
+    enabled: true
+    oraxen-id: ""
+    material: REDSTONE
+    custom-model-data: 0
+    value: 1.5
+    name: "<gradient:#cb2d3e:#ef473a><b>🩸 Vampirismo</b></gradient>"
+    lore:
+      - "<gray>Recupera <red><b>1.5❤</b></red> de vida al eliminar"
+      - "<gray>cada zombie en combate."
+      - "<dark_gray>Duración: hasta la siguiente selección</dark_gray>"
+      - ""
+      - "<yellow>▶ Clic para elegir</yellow>"
+
+  critical_fury:
+    enabled: true
+    oraxen-id: ""
+    material: NETHERITE_AXE
+    custom-model-data: 0
+    value: 0.25
+    name: "<gradient:#da22ff:#9733ee><b>💥 Furia Crítica</b></gradient>"
+    lore:
+      - "<gray>Probabilidad del <light_purple><b>25%</b></light_purple> de asestar"
+      - "<gray>un golpe crítico (<yellow><b>1.65x</b></yellow> de daño)."
+      - "<dark_gray>Duración: hasta la siguiente selección</dark_gray>"
+      - ""
+      - "<yellow>▶ Clic para elegir</yellow>"
+
+  zcoin_surge:
+    enabled: true
+    oraxen-id: ""
+    material: SUNFLOWER
+    custom-model-data: 0
+    value: 0.50
+    name: "<gradient:#ffd200:#f7971e><b>🪙 Fiebre de Z-Coins</b></gradient>"
+    lore:
+      - "<gray>Aumenta los <gold><b>Z-Coins</b></gold> ganados por"
+      - "<gray>cada baja en un <yellow><b>+50%</b></yellow>."
+      - "<dark_gray>Duración: hasta la siguiente selección</dark_gray>"
+      - ""
+      - "<yellow>▶ Clic para elegir</yellow>"

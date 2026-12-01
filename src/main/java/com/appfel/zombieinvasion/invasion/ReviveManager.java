@@ -293,6 +293,14 @@ public class ReviveManager {
         fallen.addPotionEffect(new PotionEffect(PotionEffectType.RESISTANCE, 20 * 4, 4, false, true));
         fallen.addPotionEffect(new PotionEffect(PotionEffectType.FIRE_RESISTANCE, 20 * 5, 0, false, true));
         fallen.addPotionEffect(new PotionEffect(PotionEffectType.REGENERATION, 20 * 4, 1, false, true));
+        if (plugin.getRoundModifierManager() != null) {
+            plugin.getRoundModifierManager().reapplyTrackedPotionEffects(fallen);
+            org.bukkit.Bukkit.getScheduler().runTaskLater(plugin, () -> {
+                if (fallen.isOnline() && invasionManager.isInvasionActive()) {
+                    plugin.getRoundModifierManager().reapplyTrackedPotionEffects(fallen);
+                }
+            }, 85L);
+        }
 
         fallen.playEffect(EntityEffect.TOTEM_RESURRECT);
 

@@ -6,6 +6,7 @@ public class HookManager {
     private final ZombieInvasionPlugin plugin;
     private VaultHook vaultHook;
     private MythicMobsHook mythicMobsHook;
+    private OraxenHook oraxenHook;
 
     public HookManager(ZombieInvasionPlugin plugin) {
         this.plugin = plugin;
@@ -30,8 +31,14 @@ public class HookManager {
             new PAPIExpansion(plugin).register();
             plugin.getLogger().info("PlaceholderAPI enlazado correctamente.");
         }
+
+        this.oraxenHook = new OraxenHook(plugin);
+        if (oraxenHook.isEnabled()) {
+            plugin.getLogger().info("Oraxen enlazado correctamente. Soporte de ítems y pack activo.");
+        }
     }
 
     public VaultHook getVault() { return vaultHook; }
     public MythicMobsHook getMythicMobs() { return mythicMobsHook; }
+    public OraxenHook getOraxen() { return oraxenHook; }
 }
