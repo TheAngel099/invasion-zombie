@@ -11,6 +11,7 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.logging.Handler;
 import java.util.logging.Level;
 import java.util.logging.LogRecord;
@@ -27,9 +28,10 @@ public class PluginLogManager {
     private final ZombieInvasionPlugin plugin;
     private final File logFile;
     private final ConcurrentLinkedQueue<LogEntry> pendingLogs = new ConcurrentLinkedQueue<>();
+    private final Object flushLock = new Object();
     private Handler logHandler;
     private int logTaskScheduleId = -1;
-    private int currentIdCounter = 0;
+    private final AtomicInteger currentIdCounter = new AtomicInteger(0);
 
     public record LogEntry(
             int id,
@@ -72,7 +74,7 @@ public class PluginLogManager {
             try {
                 YamlConfiguration cfg = YamlConfiguration.loadConfiguration(logFile);
                 List<Map<?, ?>> list = cfg.getMapList("entries");
-                currentIdCounter = list.size();
+                currentIdCounter.set(list.size());
             } catch (Exception ignored) {}
         }
 
@@ -137,8 +139,8 @@ public class PluginLogManager {
         warn(category, message);
     }
 
-    private synchronized void capture(String level, String category, String message, Throwable thrown) {
-        currentIdCounter++;
+    private void capture(String level, String category, String message, Throwable thrown) {
+        int id = currentIdCounter.incrementAndGet();
         String timestamp = LocalDateTime.now().format(DATE_FORMAT);
         String msg = message != null ? message : "Sin mensaje";
 
@@ -156,63 +158,67 @@ public class PluginLogManager {
             }
         }
 
-        pendingLogs.add(new LogEntry(currentIdCounter, timestamp, level, category, msg, excName, traceList));
+        pendingLogs.add(new LogEntry(id, timestamp, level, category, msg, excName, traceList));
     }
 
     /**
      * Escribe todos los logs pendientes en logs.yml asegurando que no exceda el límite máximo.
      */
-    public synchronized void flushToDisk() {
+    public void flushToDisk() {
         if (pendingLogs.isEmpty()) return;
 
-        List<LogEntry> toWrite = new ArrayList<>();
-        LogEntry entry;
-        while ((entry = pendingLogs.poll()) != null) {
-            toWrite.add(entry);
-        }
+        synchronized (flushLock) {
+            if (pendingLogs.isEmpty()) return;
 
-        if (toWrite.isEmpty()) return;
-
-        try {
-            YamlConfiguration config = YamlConfiguration.loadConfiguration(logFile);
-            List<Map<?, ?>> rawList = config.getMapList("entries");
-            List<Map<String, Object>> entriesList = new ArrayList<>();
-            for (Map<?, ?> rawMap : rawList) {
-                Map<String, Object> copy = new LinkedHashMap<>();
-                for (Map.Entry<?, ?> mapEntry : rawMap.entrySet()) {
-                    copy.put(String.valueOf(mapEntry.getKey()), mapEntry.getValue());
-                }
-                entriesList.add(copy);
+            List<LogEntry> toWrite = new ArrayList<>();
+            LogEntry entry;
+            while ((entry = pendingLogs.poll()) != null) {
+                toWrite.add(entry);
             }
 
-            for (LogEntry e : toWrite) {
-                Map<String, Object> map = new LinkedHashMap<>();
-                map.put("id", e.id());
-                map.put("timestamp", e.timestamp());
-                map.put("level", e.level());
-                map.put("logger", e.logger());
-                map.put("message", e.message());
-                if (e.exception() != null) {
-                    map.put("exception", e.exception());
-                }
-                if (e.stacktrace() != null && !e.stacktrace().isEmpty()) {
-                    map.put("stacktrace", e.stacktrace());
-                }
-                entriesList.add(map);
-            }
+            if (toWrite.isEmpty()) return;
 
-            // Limitar tamaño de lista a los MAX_LOG_ENTRIES más recientes
-            if (entriesList.size() > MAX_LOG_ENTRIES) {
-                int trim = entriesList.size() - MAX_LOG_ENTRIES;
-                entriesList = new ArrayList<>(entriesList.subList(trim, entriesList.size()));
-            }
+            try {
+                YamlConfiguration config = YamlConfiguration.loadConfiguration(logFile);
+                List<Map<?, ?>> rawList = config.getMapList("entries");
+                List<Map<String, Object>> entriesList = new ArrayList<>();
+                for (Map<?, ?> rawMap : rawList) {
+                    Map<String, Object> copy = new LinkedHashMap<>();
+                    for (Map.Entry<?, ?> mapEntry : rawMap.entrySet()) {
+                        copy.put(String.valueOf(mapEntry.getKey()), mapEntry.getValue());
+                    }
+                    entriesList.add(copy);
+                }
 
-            config.set("entries", entriesList);
-            config.set("last-updated", LocalDateTime.now().format(DATE_FORMAT));
-            config.set("total-logs", entriesList.size());
-            config.save(logFile);
-        } catch (Exception ex) {
-            plugin.getLogger().warning("[LogManager] Error escribiendo en logs.yml: " + ex.getMessage());
+                for (LogEntry e : toWrite) {
+                    Map<String, Object> map = new LinkedHashMap<>();
+                    map.put("id", e.id());
+                    map.put("timestamp", e.timestamp());
+                    map.put("level", e.level());
+                    map.put("logger", e.logger());
+                    map.put("message", e.message());
+                    if (e.exception() != null) {
+                        map.put("exception", e.exception());
+                    }
+                    if (e.stacktrace() != null && !e.stacktrace().isEmpty()) {
+                        map.put("stacktrace", e.stacktrace());
+                    }
+                    entriesList.add(map);
+                }
+
+                // Limitar tamaño de lista a los MAX_LOG_ENTRIES más recientes
+                if (entriesList.size() > MAX_LOG_ENTRIES) {
+                    int trim = entriesList.size() - MAX_LOG_ENTRIES;
+                    entriesList = new ArrayList<>(entriesList.subList(trim, entriesList.size()));
+                }
+
+                config.set("entries", entriesList);
+                config.set("last-updated", LocalDateTime.now().format(DATE_FORMAT));
+                config.set("total-logs", entriesList.size());
+                config.save(logFile);
+            } catch (Exception ex) {
+                plugin.getLogger().warning("[LogManager] Error escribiendo en logs.yml: " + ex.getMessage());
+            }
         }
     }
 
@@ -220,12 +226,14 @@ public class PluginLogManager {
      * Retorna la cantidad total de logs guardados.
      */
     public int getTotalRecordedLogs() {
-        try {
-            if (!logFile.exists()) return 0;
-            YamlConfiguration config = YamlConfiguration.loadConfiguration(logFile);
-            return config.getInt("total-logs", config.getMapList("entries").size());
-        } catch (Exception e) {
-            return 0;
+        synchronized (flushLock) {
+            try {
+                if (!logFile.exists()) return 0;
+                YamlConfiguration config = YamlConfiguration.loadConfiguration(logFile);
+                return config.getInt("total-logs", config.getMapList("entries").size());
+            } catch (Exception e) {
+                return 0;
+            }
         }
     }
 
@@ -234,18 +242,20 @@ public class PluginLogManager {
      */
     public boolean clearLogs() {
         pendingLogs.clear();
-        try {
-            YamlConfiguration config = new YamlConfiguration();
-            config.set("version", plugin.getPluginMeta().getVersion());
-            config.set("created-at", LocalDateTime.now().format(DATE_FORMAT));
-            config.set("description", "Registro automático de Errores, Advertencias y Bugs capturados en consola.");
-            config.set("entries", new ArrayList<>());
-            config.set("total-logs", 0);
-            config.save(logFile);
-            currentIdCounter = 0;
-            return true;
-        } catch (Exception e) {
-            return false;
+        synchronized (flushLock) {
+            try {
+                YamlConfiguration config = new YamlConfiguration();
+                config.set("version", plugin.getPluginMeta().getVersion());
+                config.set("created-at", LocalDateTime.now().format(DATE_FORMAT));
+                config.set("description", "Registro automático de Errores, Advertencias y Bugs capturados en consola.");
+                config.set("entries", new ArrayList<>());
+                config.set("total-logs", 0);
+                config.save(logFile);
+                currentIdCounter.set(0);
+                return true;
+            } catch (Exception e) {
+                return false;
+            }
         }
     }
 

@@ -594,3 +594,20 @@ Plugin para Minecraft enfocado en generar invasiones zombies automáticas y manu
   - **Rango Espacial Óptimo:** Rango horizontal ampliado a 3.8 bloques con tolerancia vertical de 2.8 bloques.
   - **PDC de Respaldo en Cabezas del Menú GUI:** `InvasionKeys.REVIVE_BEACON` se graba directamente en el ItemStack para garantizar detección fiable del caído tanto en servidores con online-mode como offline-mode.
 
+---
+
+### Versión 1.1.48 (Auditoría Integral de Inventarios, Desgaste Natural de Equipamiento y Neutralización de Dupe Glitches con Plugins de Tumbas):
+- **Diagnóstico de Vulnerabilidades de Duplicación y Conflictos:**
+  1. **Conflicto de EventPriority con Plugins de Muerte/Tumbas:** Cuando un jugador moría en la arena, `PlayerDeathEvent` corría en prioridad `HIGH`. Plugins de terceros como *Graves, AngelChest, DeathChest o Corpse* ejecutaban en prioridad `NORMAL` o `LOW`, capturando el inventario del jugador y creando un bloque de tumba con todos los ítems. Posteriormente ZombieInvasion fijaba `setKeepInventory(true)`, provocando que el jugador reapareciera con su inventario intacto Y además pudiera saquear su tumba en el mapa (duplicación 2x).
+  2. **Exploit de Ocultación en Sacos (Bundles) y Cuadrícula de Crafteo:** Los ítems comprados en la tienda, cajas misteriosas o armas de la invasión podían guardarse dentro de un saco (`Material.BUNDLE`), o dejarse en la cuadrícula 2x2/3x3 de crafteo personal, burlando la limpieza superficial de ranuras de inventario.
+  3. **Desincronización en Modo Espectador al Salir o Terminar la Partida:** Si un jugador caía y quedaba como espectador, salía de la colección `participants`. Al terminar la invasión (`stopInvasion()`), solo se teletransportaba a los `participants`, dejando a los espectadores atrapados dentro de la arena o desconectados en modo `SPECTATOR`.
+  4. **Reparación Gratuita de Armadura Survival y Durabilidad Invulnerable:** `PlayerItemDamageEvent` estaba cancelado incondicionalmente, impidiendo que la armadura tomara daño. Además, el powerup `MAX_AMMO` reparaba al 100% la armadura de supervivencia de los jugadores sin costo.
+- **Soluciones Implementadas:**
+  - **Prioridad LOWEST + HIGHEST en PlayerDeathEvent:** `onPlayerDeath` se ejecuta en `EventPriority.LOWEST` para fijar inmediatamente `setKeepInventory(true)` y vaciar `getDrops().clear()` antes de que ningún plugin de tumbas procese la muerte. Se complementa con un listener `HIGHEST` (`onPlayerDeathSafety`) que garantiza que ningún plugin intermedio anule la retención de inventario.
+  - **Durabilidad Real en Combate:** Se eliminó la cancelación de `PlayerItemDamageEvent`. Las armas y armaduras de supervivencia reciben daño de combate naturalmente.
+  - **Aislamiento de Munición en `MAX_AMMO`:** Se desacopló la reparación de armadura (`repair-armor: false` por defecto en `powerups.yml`). Las flechas otorgadas se marcan con `InvasionKeys.SHOP_ITEM` para que no puedan ser acumuladas para el survival.
+  - **Inspección Profunda de Inventarios (Deep Bundle, Shulker & Crafting Clean):** `clearPlayerInvasionItems` vacía la matriz de crafteo abierta (`CraftingInventory`), inspecciona recursivamente `BundleMeta` y `BlockStateMeta` (cajas de Shulker) para purgar cualquier ítem de invasión oculto, e higieniza el cursor.
+  - **Bloqueo de Interacción con Bundles y Crafteo:** En `ArenaMenuListener`, se bloquea meter o sacar ítems de invasión en `Material.BUNDLE`, se cancela `ClickType.DOUBLE_CLICK` y se anula cualquier receta que contenga ingredientes de la invasión en `PrepareItemCraftEvent` y `CraftItemEvent`.
+  - **Eyección Total y Blindaje de Espectadores en `stopInvasion()`:** El bucle de finalización barre a todos los involucrados (`participants`, `reviveManager.getSpectators()` y `eliminatedPlayers`), forzando su modo a `SURVIVAL`, limpiando efectos de combate y teletransportándolos fuera de la arena a un lugar seguro.
+
+

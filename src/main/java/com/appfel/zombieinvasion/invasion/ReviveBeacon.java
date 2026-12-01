@@ -1,6 +1,7 @@
 package com.appfel.zombieinvasion.invasion;
 
 import com.appfel.zombieinvasion.ZombieInvasionPlugin;
+import com.appfel.zombieinvasion.utils.ArenaLocationUtil;
 import com.appfel.zombieinvasion.utils.ColorUtil;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
@@ -34,6 +35,7 @@ public class ReviveBeacon {
     private UUID currentReviverId = null;
     private long lastClickTime = 0;
     private UUID lastClickerId = null;
+    private long lastRespawnAttemptMs = 0;
 
     public ReviveBeacon(ZombieInvasionPlugin plugin, Player fallen, Location location) {
         this.plugin = plugin;
@@ -46,16 +48,13 @@ public class ReviveBeacon {
 
     private void spawn() {
         if (location.getWorld() == null) return;
+        lastRespawnAttemptMs = System.currentTimeMillis();
 
-        // Ground-snapping inteligente: Asegurar que la baliza no quede flotando en el aire si el jugador cayó saltando
-        Location groundLoc = location.clone();
-        for (int i = 0; i < 8; i++) {
-            if (groundLoc.getBlock().getType().isSolid()) {
-                groundLoc.setY(groundLoc.getBlockY() + 1.0);
-                break;
-            }
-            if (groundLoc.getY() <= groundLoc.getWorld().getMinHeight()) break;
-            groundLoc.subtract(0, 0.5, 0);
+        // Ground-snapping seguro bajo techo de arena para evitar balizas flotando tras caídas altas
+        ArenaData arena = plugin.getInvasionManager() != null ? plugin.getInvasionManager().getArenaData() : null;
+        Location groundLoc = ArenaLocationUtil.getSafeFloorAt(location, arena);
+        if (groundLoc == null || groundLoc.getWorld() == null) {
+            groundLoc = location.clone();
         }
 
         // Actualizar la ubicación canónica de la baliza al nivel exacto del suelo firme
@@ -111,7 +110,10 @@ public class ReviveBeacon {
      */
     public void ensureEntityAlive() {
         if (markerStand == null || !markerStand.isValid() || markerStand.isDead()) {
-            spawn();
+            long now = System.currentTimeMillis();
+            if (now - lastRespawnAttemptMs >= 2000L) {
+                spawn();
+            }
         }
     }
 

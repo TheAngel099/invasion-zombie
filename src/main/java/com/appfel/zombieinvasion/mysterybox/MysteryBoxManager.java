@@ -64,6 +64,7 @@ public class MysteryBoxManager {
     private BukkitTask beamTask;
     private BukkitTask rollTask;
     private BukkitTask timeoutTask;
+    private BukkitTask relocateTask;
 
     private BoxState state = BoxState.READY;
     private UUID currentRoller;
@@ -447,6 +448,7 @@ public class MysteryBoxManager {
         rollTask = new BukkitRunnable() {
             int ticksElapsed = 0;
             float rotation = 0f;
+            final UUID rollerId = player.getUniqueId();
 
             @Override
             public void run() {
@@ -470,12 +472,20 @@ public class MysteryBoxManager {
                 if (ticksElapsed % 3 == 0 && !configuredItems.isEmpty()) {
                     MysteryBoxItem randomItem = configuredItems.get(random.nextInt(configuredItems.size()));
                     displayEntity.setItemStack(randomItem.createItem());
-                    player.playSound(boxLocation, Sound.BLOCK_NOTE_BLOCK_HAT, 0.8f, 1.2f + (ticksElapsed * 0.01f));
+                    Player roller = Bukkit.getPlayer(rollerId);
+                    if (roller != null && roller.isOnline()) {
+                        roller.playSound(boxLocation, Sound.BLOCK_NOTE_BLOCK_HAT, 0.8f, 1.2f + (ticksElapsed * 0.01f));
+                    }
                 }
 
                 if (ticksElapsed >= rollDurationTicks) {
                     this.cancel();
-                    finishRoll(player);
+                    Player roller = Bukkit.getPlayer(rollerId);
+                    if (roller != null && roller.isOnline()) {
+                        finishRoll(roller);
+                    } else {
+                        resetToReady();
+                    }
                 }
             }
         }.runTaskTimer(plugin, 1L, 1L);
@@ -508,11 +518,13 @@ public class MysteryBoxManager {
 
         ColorUtil.sendMessage(player, "<gradient:#ffe259:#ffa751><b>⚡ ¡PREMIO DE LA CAJA!</b></gradient> <gray>Has obtenido: </gray>" + award.displayName() + "<gray>. Tienes " + claimTimeoutSeconds + " segundos para recogerlo.</gray>");
 
+        final UUID rollerId = player.getUniqueId();
         // Cuenta atrás para recoger antes de cerrar
         timeoutTask = Bukkit.getScheduler().runTaskLater(plugin, () -> {
             if (state == BoxState.AWARDED) {
-                if (player.isOnline()) {
-                    ColorUtil.sendMessage(player, "<gradient:#ff416c:#ff4b2b><b>[⏱]</b></gradient> <gray>El tiempo para recoger el arma ha expirado. La caja se ha cerrado.</gray>");
+                Player roller = Bukkit.getPlayer(rollerId);
+                if (roller != null && roller.isOnline()) {
+                    ColorUtil.sendMessage(roller, "<gradient:#ff416c:#ff4b2b><b>[⏱]</b></gradient> <gray>El tiempo para recoger el arma ha expirado. La caja se ha cerrado.</gray>");
                 }
                 resetToReady();
             }
@@ -550,7 +562,12 @@ public class MysteryBoxManager {
         String msg = "<gradient:#ff416c:#ff4b2b><b>✘ ¡EL PELUCHE HA APARECIDO!</b></gradient> <gray>La Caja Misteriosa se ha enfurecido y ha cambiado de lugar...</gray>";
         plugin.getInvasionManager().broadcastToArena(msg);
 
-        Bukkit.getScheduler().runTaskLater(plugin, () -> {
+        if (relocateTask != null) {
+            relocateTask.cancel();
+        }
+        relocateTask = Bukkit.getScheduler().runTaskLater(plugin, () -> {
+            relocateTask = null;
+            if (!plugin.getInvasionManager().isInvasionActive()) return;
             List<String> list = plugin.getConfig().getStringList("settings.arena.mystery-boxes");
             if (list.size() > 1) {
                 currentBoxIndex = (currentBoxIndex + 1) % list.size();
@@ -616,6 +633,10 @@ public class MysteryBoxManager {
             timeoutTask.cancel();
             timeoutTask = null;
         }
+        if (relocateTask != null) {
+            relocateTask.cancel();
+            relocateTask = null;
+        }
         if (displayEntity != null && !displayEntity.isDead()) {
             displayEntity.remove();
             displayEntity = null;
@@ -647,6 +668,10 @@ public class MysteryBoxManager {
         if (timeoutTask != null) {
             timeoutTask.cancel();
             timeoutTask = null;
+        }
+        if (relocateTask != null) {
+            relocateTask.cancel();
+            relocateTask = null;
         }
         if (displayEntity != null && !displayEntity.isDead()) {
             displayEntity.remove();

@@ -3,6 +3,7 @@ package com.appfel.zombieinvasion.mutator;
 import com.appfel.zombieinvasion.ZombieInvasionPlugin;
 import com.appfel.zombieinvasion.invasion.ArenaData;
 import com.appfel.zombieinvasion.invasion.InvasionManager;
+import com.appfel.zombieinvasion.utils.ArenaLocationUtil;
 import com.appfel.zombieinvasion.utils.ColorUtil;
 import net.kyori.adventure.title.Title;
 import org.bukkit.Bukkit;
@@ -14,16 +15,14 @@ import org.bukkit.entity.Player;
 import org.bukkit.entity.Zombie;
 
 import java.time.Duration;
-import java.util.Random;
 import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
 
 /**
  * Ronda mutada de Tempestad Electrificada.
- * Rayos caen continuamente sobre la arena y sobrecargan de electricidad estática a los enemigos.
+ * Rayos caen continuamente sobre la arena respetando techos y sobrecargan de electricidad estática a los enemigos.
  */
 public final record LightningStormRound() implements RoundMutator {
-
-    private static final Random random = new Random();
 
     @Override public String id() { return "LIGHTNING_STORM"; }
     @Override public String displayName() { return "Tempestad Electrificada"; }
@@ -56,21 +55,19 @@ public final record LightningStormRound() implements RoundMutator {
 
     @Override
     public void onRoundTick(ZombieInvasionPlugin plugin, InvasionManager manager, ArenaData arena, int remainingSeconds) {
-        // Cada 4 segundos, caer un relámpago cosmético en la arena
         if (remainingSeconds % 4 == 0) {
             Location center = arena.toLocation();
-            if (center != null) {
-                Location strike = center.clone().add(
-                    (random.nextDouble() - 0.5) * (arena.radius() * 1.6),
-                    0,
-                    (random.nextDouble() - 0.5) * (arena.radius() * 1.6)
-                );
-                strike.setY(strike.getWorld().getHighestBlockYAt(strike));
-                strike.getWorld().strikeLightningEffect(strike);
+            if (center != null && center.getWorld() != null) {
+                ThreadLocalRandom rng = ThreadLocalRandom.current();
+                double sx = center.getX() + (rng.nextDouble() - 0.5) * (arena.radius() * 1.5);
+                double sz = center.getZ() + (rng.nextDouble() - 0.5) * (arena.radius() * 1.5);
+                Location strike = ArenaLocationUtil.findGroundUnderCeiling(center.getWorld(), sx, sz, center.getY(), arena);
+                if (strike != null && strike.getWorld() != null) {
+                    strike.getWorld().strikeLightningEffect(strike);
+                }
             }
         }
 
-        // Partículas eléctricas alrededor de zombies activos
         if (remainingSeconds % 2 == 0) {
             for (UUID id : manager.getActiveZombies()) {
                 Entity entity = Bukkit.getEntity(id);

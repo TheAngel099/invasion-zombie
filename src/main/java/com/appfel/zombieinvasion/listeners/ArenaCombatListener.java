@@ -150,33 +150,44 @@ public class ArenaCombatListener implements Listener {
                 }
 
                 if (attackerPlayer != null) {
-                    ItemStack item = attackerPlayer.getInventory().getItemInMainHand();
-
-                    // Daño personalizado configurable de la Caja Misteriosa / Armas
-                    if (item.hasItemMeta() && item.getItemMeta().getPersistentDataContainer().has(InvasionKeys.CUSTOM_DAMAGE, PersistentDataType.DOUBLE)) {
-                        double customDmg = item.getItemMeta().getPersistentDataContainer().get(InvasionKeys.CUSTOM_DAMAGE, PersistentDataType.DOUBLE);
-                        if (customDmg > 0) {
-                            event.setDamage(customDmg);
+                    // Si el ataque proviene de un proyectil, leer únicamente su PDC para evitar exploits de weapon-swap
+                    org.bukkit.persistence.PersistentDataContainer weaponPdc = null;
+                    if (event.getDamager() instanceof Projectile proj) {
+                        weaponPdc = proj.getPersistentDataContainer();
+                    } else {
+                        ItemStack item = attackerPlayer.getInventory().getItemInMainHand();
+                        if (item.hasItemMeta()) {
+                            weaponPdc = item.getItemMeta().getPersistentDataContainer();
                         }
                     }
 
-                    if (item.hasItemMeta() && item.getItemMeta().getPersistentDataContainer().has(InvasionKeys.ZOMBIE_SLAYER, PersistentDataType.STRING)) {
-                        event.setDamage(event.getDamage() * 2.0);
-                        event.getEntity().getWorld().spawnParticle(org.bukkit.Particle.ENCHANTED_HIT, event.getEntity().getLocation().add(0, 1, 0), 10);
-                        attackerPlayer.playSound(attackerPlayer.getLocation(), Sound.ENTITY_PLAYER_ATTACK_CRIT, 1.0f, 1.2f);
-                    }
+                    if (weaponPdc != null) {
+                        // Daño personalizado configurable de la Caja Misteriosa / Armas
+                        if (weaponPdc.has(InvasionKeys.CUSTOM_DAMAGE, PersistentDataType.DOUBLE)) {
+                            Double customDmg = weaponPdc.get(InvasionKeys.CUSTOM_DAMAGE, PersistentDataType.DOUBLE);
+                            if (customDmg != null && customDmg > 0) {
+                                event.setDamage(customDmg);
+                            }
+                        }
 
-                    // Pack-a-Punch: Bonus de Daño y Efectos Especiales
-                    if (!isProcessingPackEffect && item.hasItemMeta() && item.getItemMeta().getPersistentDataContainer().has(InvasionKeys.PACK_A_PUNCH_TIER, PersistentDataType.INTEGER)) {
-                        int tier = item.getItemMeta().getPersistentDataContainer().getOrDefault(InvasionKeys.PACK_A_PUNCH_TIER, PersistentDataType.INTEGER, 0);
-                        var upgrade = com.appfel.zombieinvasion.forge.PackUpgrade.of(tier);
-                        if (upgrade != null) {
-                            event.setDamage(event.getDamage() * upgrade.damageMultiplier());
-                            try {
-                                isProcessingPackEffect = true;
-                                triggerPackEffect(attackerPlayer, event.getEntity(), upgrade.effectKey());
-                            } finally {
-                                isProcessingPackEffect = false;
+                        if (weaponPdc.has(InvasionKeys.ZOMBIE_SLAYER, PersistentDataType.STRING)) {
+                            event.setDamage(event.getDamage() * 2.0);
+                            event.getEntity().getWorld().spawnParticle(org.bukkit.Particle.ENCHANTED_HIT, event.getEntity().getLocation().add(0, 1, 0), 10);
+                            attackerPlayer.playSound(attackerPlayer.getLocation(), Sound.ENTITY_PLAYER_ATTACK_CRIT, 1.0f, 1.2f);
+                        }
+
+                        // Pack-a-Punch: Bonus de Daño y Efectos Especiales
+                        if (!isProcessingPackEffect && weaponPdc.has(InvasionKeys.PACK_A_PUNCH_TIER, PersistentDataType.INTEGER)) {
+                            int tier = weaponPdc.getOrDefault(InvasionKeys.PACK_A_PUNCH_TIER, PersistentDataType.INTEGER, 0);
+                            var upgrade = com.appfel.zombieinvasion.forge.PackUpgrade.of(tier);
+                            if (upgrade != null) {
+                                event.setDamage(event.getDamage() * upgrade.damageMultiplier());
+                                try {
+                                    isProcessingPackEffect = true;
+                                    triggerPackEffect(attackerPlayer, event.getEntity(), upgrade.effectKey());
+                                } finally {
+                                    isProcessingPackEffect = false;
+                                }
                             }
                         }
                     }
@@ -376,7 +387,7 @@ public class ArenaCombatListener implements Listener {
                 int points;
                 if (isBoss) {
                     points = plugin.getConfig().getInt("settings.points.kill-boss", 250);
-                    plugin.getDatabaseManager().addBossKillAsync(killer.getUniqueId());
+                    plugin.getStatsCacheService().recordBossKill(killer.getUniqueId());
                 } else if (event.getEntity().getPersistentDataContainer().has(InvasionKeys.ZOMBIE_VARIANT, PersistentDataType.STRING)) {
                     points = plugin.getConfig().getInt("settings.points.kill-variant", 45);
                 } else if (event.getEntity().getPersistentDataContainer().has(InvasionKeys.DEBUFF_TYPE, PersistentDataType.STRING)) {
@@ -449,15 +460,30 @@ public class ArenaCombatListener implements Listener {
         if (event.getEntity() instanceof AbstractArrow arrow && arrow.getShooter() instanceof Player p) {
             ItemStack bow = p.getInventory().getItemInMainHand();
             if (!bow.hasItemMeta() || !bow.getItemMeta().getPersistentDataContainer().has(InvasionKeys.MYSTERY_WEAPON_TYPE, PersistentDataType.STRING)) {
-                bow = p.getInventory().getItemInOffHand();
+                ItemStack off = p.getInventory().getItemInOffHand();
+                if (off.hasItemMeta() && off.getItemMeta().getPersistentDataContainer().has(InvasionKeys.MYSTERY_WEAPON_TYPE, PersistentDataType.STRING)) {
+                    bow = off;
+                }
             }
-            if (bow.hasItemMeta() && bow.getItemMeta().getPersistentDataContainer().has(InvasionKeys.MYSTERY_WEAPON_TYPE, PersistentDataType.STRING)) {
-                String type = bow.getItemMeta().getPersistentDataContainer().get(InvasionKeys.MYSTERY_WEAPON_TYPE, PersistentDataType.STRING);
-                arrow.getPersistentDataContainer().set(InvasionKeys.MYSTERY_WEAPON_TYPE, PersistentDataType.STRING, type);
-            }
-            if (bow.hasItemMeta() && bow.getItemMeta().getPersistentDataContainer().has(InvasionKeys.CUSTOM_DAMAGE, PersistentDataType.DOUBLE)) {
-                double customDmg = bow.getItemMeta().getPersistentDataContainer().get(InvasionKeys.CUSTOM_DAMAGE, PersistentDataType.DOUBLE);
-                arrow.getPersistentDataContainer().set(InvasionKeys.CUSTOM_DAMAGE, PersistentDataType.DOUBLE, customDmg);
+            if (bow.hasItemMeta()) {
+                var bowPdc = bow.getItemMeta().getPersistentDataContainer();
+                var arrowPdc = arrow.getPersistentDataContainer();
+                if (bowPdc.has(InvasionKeys.MYSTERY_WEAPON_TYPE, PersistentDataType.STRING)) {
+                    String type = bowPdc.get(InvasionKeys.MYSTERY_WEAPON_TYPE, PersistentDataType.STRING);
+                    if (type != null) arrowPdc.set(InvasionKeys.MYSTERY_WEAPON_TYPE, PersistentDataType.STRING, type);
+                }
+                if (bowPdc.has(InvasionKeys.CUSTOM_DAMAGE, PersistentDataType.DOUBLE)) {
+                    Double customDmg = bowPdc.get(InvasionKeys.CUSTOM_DAMAGE, PersistentDataType.DOUBLE);
+                    if (customDmg != null) arrowPdc.set(InvasionKeys.CUSTOM_DAMAGE, PersistentDataType.DOUBLE, customDmg);
+                }
+                if (bowPdc.has(InvasionKeys.ZOMBIE_SLAYER, PersistentDataType.STRING)) {
+                    String slayer = bowPdc.get(InvasionKeys.ZOMBIE_SLAYER, PersistentDataType.STRING);
+                    if (slayer != null) arrowPdc.set(InvasionKeys.ZOMBIE_SLAYER, PersistentDataType.STRING, slayer);
+                }
+                if (bowPdc.has(InvasionKeys.PACK_A_PUNCH_TIER, PersistentDataType.INTEGER)) {
+                    Integer tier = bowPdc.get(InvasionKeys.PACK_A_PUNCH_TIER, PersistentDataType.INTEGER);
+                    if (tier != null) arrowPdc.set(InvasionKeys.PACK_A_PUNCH_TIER, PersistentDataType.INTEGER, tier);
+                }
             }
         }
     }

@@ -36,6 +36,8 @@ public final class InvasionKeys {
     public static NamespacedKey CUSTOM_DAMAGE;
     public static NamespacedKey SPITTER_PROJECTILE;
     public static NamespacedKey NECRO_MINION;
+    public static NamespacedKey EXPLOSIVE_PRIMED;
+    public static NamespacedKey EXPLOSIVE_FUSE;
 
     private InvasionKeys() {}
 
@@ -67,5 +69,7 @@ public final class InvasionKeys {
         CUSTOM_DAMAGE = new NamespacedKey(plugin, "custom_damage");
         SPITTER_PROJECTILE = new NamespacedKey(plugin, "spitter_projectile");
         NECRO_MINION = new NamespacedKey(plugin, "necro_minion");
+        EXPLOSIVE_PRIMED = new NamespacedKey(plugin, "explosive_primed");
+        EXPLOSIVE_FUSE = new NamespacedKey(plugin, "explosive_fuse");
     }
 }

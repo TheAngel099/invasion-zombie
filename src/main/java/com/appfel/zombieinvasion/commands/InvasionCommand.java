@@ -227,11 +227,7 @@ public class InvasionCommand implements TabExecutor {
                     plugin.getInvasionManager().handlePlayerLeave(p, true, null);
                 }
                 case "top" -> {
-                    if (!sender.hasPermission("zombieinvasion.command.top")) {
-                        sender.sendMessage(ColorUtil.colorize("&cNo tienes permiso para ver el ranking."));
-                        return true;
-                    }
-                    plugin.getInvasionManager().showTopKills(sender);
+                    return plugin.getTopCommandHandler().handleTop(sender, args);
                 }
                 case "shop" -> {
                     if (!sender.hasPermission("zombieinvasion.command.shop")) {
@@ -281,8 +277,9 @@ public class InvasionCommand implements TabExecutor {
                     }
                     org.bukkit.OfflinePlayer target;
                     if (args.length > 1) {
-                        target = Bukkit.getOfflinePlayer(args[1]);
-                        if (target.getName() == null && !target.hasPlayedBefore() && !target.isOnline()) {
+                        Player exactOnline = Bukkit.getPlayerExact(args[1]);
+                        target = exactOnline != null ? exactOnline : Bukkit.getOfflinePlayerIfCached(args[1]);
+                        if (target == null || (target.getName() == null && !target.hasPlayedBefore() && !target.isOnline())) {
                             p.sendMessage(ColorUtil.colorize("&cEl jugador &e" + args[1] + " &cno existe o nunca ha entrado al servidor."));
                             return true;
                         }
@@ -607,6 +604,23 @@ public class InvasionCommand implements TabExecutor {
                         completions.add(c);
                     }
                 }
+            } else if (args[0].equalsIgnoreCase("top")) {
+                List<String> topArgs = new ArrayList<>(List.of("kills", "wins", "wave", "bosses", "revives", "actual", "partida"));
+                if (sender.hasPermission("zombieinvasion.command.admin") || sender.hasPermission("zombieinvasion.command.setup")) {
+                    topArgs.add("refresh");
+                    topArgs.add("status");
+                }
+                for (String opt : topArgs) {
+                    if (opt.startsWith(args[1].toLowerCase())) {
+                        completions.add(opt);
+                    }
+                }
+            } else if (args[0].equalsIgnoreCase("setup") || args[0].equalsIgnoreCase("set")) {
+                for (String opt : List.of("arena", "radius", "height", "spawn", "zombiespawn", "forge", "mysterybox", "top", "status", "purge", "purgeholo")) {
+                    if (opt.startsWith(args[1].toLowerCase())) {
+                        completions.add(opt);
+                    }
+                }
             } else if (args[0].equalsIgnoreCase("logs")) {
                 for (String opt : List.of("status", "flush", "clear")) {
                     if (opt.startsWith(args[1].toLowerCase())) {
@@ -683,7 +697,7 @@ public class InvasionCommand implements TabExecutor {
         ColorUtil.sendClickable(sender, "    <gradient:#00f2fe:#4facfe><b>/invasion leave</b></gradient> <dark_gray>»</dark_gray> <gray>Abandona la arena de forma segura.</gray>", "/invasion leave", "<gradient:#ff416c:#ff4b2b>▶ Haz clic para salir de la invasión</gradient>");
         ColorUtil.sendClickable(sender, "    <gradient:#00f2fe:#4facfe><b>/invasion shop</b></gradient> <dark_gray>»</dark_gray> <gray>Abre la tienda táctica de armas y mejoras.</gray>", "/invasion shop", "<gradient:#f7971e:#ffd200>▶ Haz clic para abrir la tienda</gradient>");
         ColorUtil.sendClickable(sender, "    <gradient:#00f2fe:#4facfe><b>/invasion stats [jugador]</b></gradient> <dark_gray>»</dark_gray> <gray>Menú GUI de perfil y estadísticas.</gray>", "/invasion stats", "<gradient:#00f2fe:#4facfe>▶ Haz clic para ver estadísticas</gradient>");
-        ColorUtil.sendClickable(sender, "    <gradient:#00f2fe:#4facfe><b>/invasion top</b></gradient> <dark_gray>»</dark_gray> <gray>Ranking de los mejores cazadores de zombies.</gray>", "/invasion top", "<gradient:#fa709a:#fee140>▶ Haz clic para ver el ranking</gradient>");
+        ColorUtil.sendClickable(sender, "    <gradient:#00f2fe:#4facfe><b>/invasion top [categoría|actual]</b></gradient> <dark_gray>»</dark_gray> <gray>Top Global histórico (o top de la partida actual).</gray>", "/invasion top", "<gradient:#fa709a:#fee140>▶ Haz clic para ver el Top Global</gradient>");
 
         // Sección 2: Gestión de Partidas (Admin)
         if (sender.hasPermission("zombieinvasion.command.start") || sender.hasPermission("zombieinvasion.command.admin")) {

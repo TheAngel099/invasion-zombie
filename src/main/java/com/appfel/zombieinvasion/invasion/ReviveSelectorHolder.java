@@ -8,6 +8,7 @@ import org.jetbrains.annotations.NotNull;
 public class ReviveSelectorHolder implements InventoryHolder {
 
     private final Player player;
+    private Inventory inventory;
 
     public ReviveSelectorHolder(Player player) {
         this.player = player;
@@ -17,8 +18,12 @@ public class ReviveSelectorHolder implements InventoryHolder {
         return player;
     }
 
+    public void setInventory(Inventory inventory) {
+        this.inventory = inventory;
+    }
+
     @Override
     public @NotNull Inventory getInventory() {
-        return null;
+        return inventory;
     }
 }

@@ -6,6 +6,7 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.gson.GsonComponentSerializer;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.Bukkit;
+import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
@@ -47,7 +48,13 @@ public class InvasionManager {
     private BukkitTask lobbyTask;
     private BossBar lobbyBossBar;
     
-    private final List<UUID> activeZombies = new ArrayList<>();
+    private static final String[] SCOREBOARD_ENTRIES = {
+        "inv_line_0", "inv_line_1", "inv_line_2", "inv_line_3", "inv_line_4",
+        "inv_line_5", "inv_line_6", "inv_line_7", "inv_line_8", "inv_line_9",
+        "inv_line_10", "inv_line_11", "inv_line_12", "inv_line_13", "inv_line_14"
+    };
+
+    private final Set<UUID> activeZombies = ConcurrentHashMap.newKeySet();
     private final List<UUID> participants = new ArrayList<>();
     private final Set<UUID> eliminatedPlayers = new HashSet<>();
     private final Map<UUID, Integer> playerLives = new HashMap<>();
@@ -55,10 +62,16 @@ public class InvasionManager {
     private final Map<UUID, Integer> playerRoundKills = new HashMap<>();
     private final Map<UUID, Integer> playerZCoins = new ConcurrentHashMap<>();
     private final Map<UUID, BossBar> activeBossBars = new HashMap<>();
+    private final Map<UUID, String[]> lastScoreboardLines = new ConcurrentHashMap<>();
+    private String lastScoreboardRawTitle;
+    private Component lastScoreboardTitleComponent;
     private boolean bossPhase = false;
     
     // Timer and BossBar
     private BukkitTask roundTimerTask;
+    private BukkitTask nextRoundTask;
+    private volatile ArenaData cachedArenaData;
+    private volatile boolean arenaCacheLoaded = false;
     private int roundTimeRemaining;
     private int maxRoundTime;
     private BossBar bossBar;
@@ -84,15 +97,28 @@ public class InvasionManager {
     }
 
     public ArenaData getArenaData() {
-        if (!plugin.getConfig().getBoolean("settings.arena.configured", false)) return null;
-        String w = plugin.getConfig().getString("settings.arena.world", "world");
-        double x = plugin.getConfig().getDouble("settings.arena.x", 0);
-        double y = plugin.getConfig().getDouble("settings.arena.y", 100);
-        double z = plugin.getConfig().getDouble("settings.arena.z", 0);
-        double radius = plugin.getConfig().getDouble("settings.arena.radius", 50);
-        double heightUp = plugin.getConfig().getDouble("settings.arena.height", 15.0);
-        double heightDown = plugin.getConfig().getDouble("settings.arena.height-down", 6.0);
-        return new ArenaData(w, x, y, z, radius, heightUp, heightDown);
+        if (arenaCacheLoaded) {
+            return cachedArenaData;
+        }
+        ArenaData loaded = null;
+        if (plugin.getConfig().getBoolean("settings.arena.configured", false)) {
+            String w = plugin.getConfig().getString("settings.arena.world", "world");
+            double x = plugin.getConfig().getDouble("settings.arena.x", 0);
+            double y = plugin.getConfig().getDouble("settings.arena.y", 100);
+            double z = plugin.getConfig().getDouble("settings.arena.z", 0);
+            double radius = plugin.getConfig().getDouble("settings.arena.radius", 50);
+            double heightUp = plugin.getConfig().getDouble("settings.arena.height", 15.0);
+            double heightDown = plugin.getConfig().getDouble("settings.arena.height-down", 6.0);
+            loaded = new ArenaData(w, x, y, z, radius, heightUp, heightDown);
+        }
+        this.cachedArenaData = loaded;
+        this.arenaCacheLoaded = true;
+        return loaded;
+    }
+
+    public void invalidateArenaCache() {
+        this.arenaCacheLoaded = false;
+        this.cachedArenaData = null;
     }
 
     public Location getArenaSpawnLocation() {
@@ -213,14 +239,36 @@ public class InvasionManager {
         return pdc.has(InvasionKeys.SHOP_ITEM, PersistentDataType.BOOLEAN)
             || pdc.has(InvasionKeys.ZOMBIE_SLAYER, PersistentDataType.STRING)
             || pdc.has(InvasionKeys.HOLY_BOMB, PersistentDataType.STRING)
+            || pdc.has(InvasionKeys.MONKEY_BOMB, PersistentDataType.STRING)
             || pdc.has(InvasionKeys.DEFIBRILLATOR, PersistentDataType.STRING)
             || pdc.has(InvasionKeys.PACK_A_PUNCH_TIER, PersistentDataType.INTEGER)
+            || pdc.has(InvasionKeys.PACK_A_PUNCH_EFFECT, PersistentDataType.STRING)
             || pdc.has(InvasionKeys.MYSTERY_WEAPON_TYPE, PersistentDataType.STRING)
             || pdc.has(InvasionKeys.ORIGINAL_ITEM, PersistentDataType.BOOLEAN);
     }
 
     public void clearPlayerInvasionItems(Player p) {
         if (p == null || !p.isOnline()) return;
+
+        // 1. Limpiar cuadrícula de crafteo abierta si el jugador tiene una interfaz activa
+        try {
+            var openView = p.getOpenInventory();
+            if (openView != null && openView.getTopInventory() instanceof org.bukkit.inventory.CraftingInventory ci) {
+                ItemStack[] matrix = ci.getMatrix();
+                boolean matrixChanged = false;
+                for (int m = 0; m < matrix.length; m++) {
+                    if (matrix[m] != null && isInvasionItem(matrix[m])) {
+                        matrix[m] = null;
+                        matrixChanged = true;
+                    }
+                }
+                if (matrixChanged) {
+                    ci.setMatrix(matrix);
+                }
+            }
+        } catch (Exception ignored) {}
+
+        // 2. Limpiar inventario del jugador (incluye armaduras y off-hand)
         ItemStack[] contents = p.getInventory().getContents();
         boolean changed = false;
         for (int i = 0; i < contents.length; i++) {
@@ -238,11 +286,50 @@ public class InvasionManager {
                 // Es un ítem comprado o de la caja misteriosa de la arena -> Eliminar
                 contents[i] = null;
                 changed = true;
+            } else {
+                // Si es un Bundle, inspeccionar y purgar ítems de invasión ocultos dentro
+                if (meta instanceof org.bukkit.inventory.meta.BundleMeta bundleMeta) {
+                    List<ItemStack> bItems = new ArrayList<>(bundleMeta.getItems());
+                    boolean bChanged = false;
+                    for (int b = bItems.size() - 1; b >= 0; b--) {
+                        ItemStack bi = bItems.get(b);
+                        if (bi != null && isInvasionItem(bi)) {
+                            bItems.remove(b);
+                            bChanged = true;
+                        }
+                    }
+                    if (bChanged) {
+                        bundleMeta.setItems(bItems);
+                        item.setItemMeta(bundleMeta);
+                        changed = true;
+                    }
+                }
+                // Si es una caja de Shulker, purgar cualquier ítem de invasión guardado dentro
+                if (meta instanceof org.bukkit.inventory.meta.BlockStateMeta bsm && bsm.getBlockState() instanceof org.bukkit.block.ShulkerBox shulker) {
+                    org.bukkit.inventory.Inventory sInv = shulker.getInventory();
+                    ItemStack[] sContents = sInv.getContents();
+                    boolean sChanged = false;
+                    for (int s = 0; s < sContents.length; s++) {
+                        ItemStack si = sContents[s];
+                        if (si != null && isInvasionItem(si)) {
+                            sContents[s] = null;
+                            sChanged = true;
+                        }
+                    }
+                    if (sChanged) {
+                        sInv.setContents(sContents);
+                        bsm.setBlockState(shulker);
+                        item.setItemMeta(bsm);
+                        changed = true;
+                    }
+                }
             }
         }
         if (changed) {
             p.getInventory().setContents(contents);
         }
+
+        // 3. Limpiar ítem en el cursor del ratón
         ItemStack cursor = p.getItemOnCursor();
         if (cursor != null && cursor.hasItemMeta()) {
             ItemMeta cMeta = cursor.getItemMeta();
@@ -252,6 +339,21 @@ public class InvasionManager {
                     revertPlayerUpgradedItem(cursor);
                 } else if (isInvasionItem(cursor)) {
                     p.setItemOnCursor(null);
+                } else if (cMeta instanceof org.bukkit.inventory.meta.BundleMeta bundleMeta) {
+                    List<ItemStack> bItems = new ArrayList<>(bundleMeta.getItems());
+                    boolean bChanged = false;
+                    for (int b = bItems.size() - 1; b >= 0; b--) {
+                        ItemStack bi = bItems.get(b);
+                        if (bi != null && isInvasionItem(bi)) {
+                            bItems.remove(b);
+                            bChanged = true;
+                        }
+                    }
+                    if (bChanged) {
+                        bundleMeta.setItems(bItems);
+                        cursor.setItemMeta(bundleMeta);
+                        p.setItemOnCursor(cursor);
+                    }
                 }
             }
         }
@@ -506,6 +608,9 @@ public class InvasionManager {
                     var pdc = td.getPersistentDataContainer();
                     String type = pdc.get(InvasionKeys.HOLOGRAM_TYPE, PersistentDataType.STRING);
                     if (type != null) {
+                        if (com.appfel.zombieinvasion.leaderboard.LeaderboardHologramManager.HOLOGRAM_TAG.equals(type)) {
+                            continue; // Proteger holograma global de Top Rankings
+                        }
                         if ("CRYSTAL_SETUP".equals(type)) {
                             if (!keepSetupMarkers) {
                                 td.remove();
@@ -770,6 +875,9 @@ public class InvasionManager {
             reviveManager.removeSpectator(p);
             p.sendMessage(ColorUtil.colorize("&7Has abandonado el modo espectador de la invasión."));
         }
+        if (p.getGameMode() == GameMode.SPECTATOR) {
+            p.setGameMode(GameMode.SURVIVAL);
+        }
 
         participants.remove(id);
         playerLives.remove(id);
@@ -990,7 +1098,7 @@ public class InvasionManager {
             int startingPoints = plugin.getConfig().getInt("settings.starting-points", 500);
             for (UUID pid : participants) {
                 playerZCoins.put(pid, startingPoints);
-                plugin.getDatabaseManager().addInvasionPlayedAsync(pid);
+                plugin.getStatsCacheService().recordInvasionPlayed(pid);
                 Player p = Bukkit.getPlayer(pid);
                 if (p != null) {
                     p.playSound(p.getLocation(), org.bukkit.Sound.ENTITY_WITHER_SPAWN, 1.0f, 1.0f);
@@ -1350,13 +1458,12 @@ public class InvasionManager {
     }
 
     public void startRound(boolean bossOnly) {
+        if (nextRoundTask != null) {
+            nextRoundTask.cancel();
+            nextRoundTask = null;
+        }
         ArenaData arena = getArenaData();
         if (arena == null) return;
-
-        World world = arena.toLocation() != null ? arena.toLocation().getWorld() : null;
-        if (world != null) {
-            world.setTime(18000L); // Mantener de noche durante la ronda para que los zombies no ardan
-        }
 
         String roundMsg = plugin.getConfig().getString("messages.round-start", "<gradient:#f7971e:#ffd200><b>⚔ ¡Ronda %round% iniciada! Defiendan la arena.</b></gradient>");
         broadcastToArena(arena, roundMsg.replace("%round%", String.valueOf(currentRound)));
@@ -1520,9 +1627,9 @@ public class InvasionManager {
             }
 
             int aliveParticipants = getAliveParticipantCount();
-            int totalParticipants = participants.size();
-
             int specCount = reviveManager != null ? reviveManager.getSpectators().size() : 0;
+            int totalParticipants = participants.size() + specCount;
+
             String specSuffix = specCount > 0 ? " <gray>(" + specCount + " 👻)</gray>" : "";
 
             String rawTitle = sbConfig != null ? sbConfig.getString("title", "<gradient:#e53935:#b71c1c><b>⚔ INVASIÓN ZOMBIE ⚔</b></gradient>") : "<gradient:#e53935:#b71c1c><b>⚔ INVASIÓN ZOMBIE ⚔</b></gradient>";
@@ -1545,7 +1652,10 @@ public class InvasionManager {
             }
 
             String serverFooter = sbConfig != null ? sbConfig.getString("server-footer", "play.servidor.net") : "play.servidor.net";
-            String[] entryColors = {"§0", "§1", "§2", "§3", "§4", "§5", "§6", "§7", "§8", "§9", "§a", "§b", "§c", "§d", "§e"};
+            if (!rawTitle.equals(lastScoreboardRawTitle) || lastScoreboardTitleComponent == null) {
+                lastScoreboardRawTitle = rawTitle;
+                lastScoreboardTitleComponent = ColorUtil.parse(rawTitle);
+            }
 
             for (Player p : Bukkit.getOnlinePlayers()) {
                 boolean shouldShow = (arena.isInside(p.getLocation()) || participants.contains(p.getUniqueId())) 
@@ -1553,17 +1663,19 @@ public class InvasionManager {
 
                 if (shouldShow) {
                     org.bukkit.scoreboard.Scoreboard board = p.getScoreboard();
-                    if (board == null || board == Bukkit.getScoreboardManager().getMainScoreboard()) {
+                    boolean isNewBoard = (board == null || board == Bukkit.getScoreboardManager().getMainScoreboard());
+                    if (isNewBoard) {
                         board = Bukkit.getScoreboardManager().getNewScoreboard();
                         p.setScoreboard(board);
+                        lastScoreboardLines.remove(p.getUniqueId());
                     }
                     
                     org.bukkit.scoreboard.Objective obj = board.getObjective("invasion");
                     if (obj == null) {
-                        obj = board.registerNewObjective("invasion", Criteria.DUMMY, ColorUtil.parse(rawTitle));
+                        obj = board.registerNewObjective("invasion", Criteria.DUMMY, lastScoreboardTitleComponent);
                         obj.setDisplaySlot(org.bukkit.scoreboard.DisplaySlot.SIDEBAR);
-                    } else {
-                        obj.displayName(ColorUtil.parse(rawTitle));
+                    } else if (!lastScoreboardTitleComponent.equals(obj.displayName())) {
+                        obj.displayName(lastScoreboardTitleComponent);
                     }
 
                     int lives = playerLives.getOrDefault(p.getUniqueId(), 0);
@@ -1584,7 +1696,8 @@ public class InvasionManager {
                         ? "<gray>Z-Coins: </gray><gold>" + getZCoins(p) + " 🪙</gold>"
                         : "<gray>Dinero: </gray><green>$" + (long)(plugin.getHookManager().getVault().isEnabled() ? plugin.getHookManager().getVault().getBalance(p) : 0) + "</green>";
 
-                    int lineCount = Math.min(templateLines.size(), 15);
+                    String[] cachedLines = lastScoreboardLines.computeIfAbsent(p.getUniqueId(), k -> new String[SCOREBOARD_ENTRIES.length]);
+                    int lineCount = Math.min(templateLines.size(), SCOREBOARD_ENTRIES.length);
                     for (int i = 0; i < lineCount; i++) {
                         String rawLine = templateLines.get(i);
                         String parsedLine = rawLine
@@ -1601,15 +1714,22 @@ public class InvasionManager {
                             .replace("%leader_kills%", String.valueOf(topKillerKills))
                             .replace("%server%", serverFooter);
 
-                        int score = lineCount - i;
-                        updateScoreboardLine(board, obj, score, entryColors[i], parsedLine);
+                        if (!parsedLine.equals(cachedLines[i])) {
+                            cachedLines[i] = parsedLine;
+                            int score = lineCount - i;
+                            updateScoreboardLine(obj, score, SCOREBOARD_ENTRIES[i], parsedLine);
+                        }
                     }
 
                     // Limpiar entradas sobrantes si la configuración se redujo
-                    for (int i = lineCount; i < entryColors.length; i++) {
-                        board.resetScores(entryColors[i]);
+                    for (int i = lineCount; i < SCOREBOARD_ENTRIES.length; i++) {
+                        if (cachedLines[i] != null) {
+                            cachedLines[i] = null;
+                            board.resetScores(SCOREBOARD_ENTRIES[i]);
+                        }
                     }
                 } else {
+                    lastScoreboardLines.remove(p.getUniqueId());
                     if (p.getScoreboard() != Bukkit.getScoreboardManager().getMainScoreboard()) {
                         if (p.getScoreboard().getObjective("invasion") != null) {
                             p.setScoreboard(Bukkit.getScoreboardManager().getMainScoreboard());
@@ -1624,15 +1744,10 @@ public class InvasionManager {
         }
     }
 
-    private void updateScoreboardLine(org.bukkit.scoreboard.Scoreboard board, org.bukkit.scoreboard.Objective obj, int score, String entry, String text) {
-        String teamName = "inv_" + score;
-        org.bukkit.scoreboard.Team team = board.getTeam(teamName);
-        if (team == null) {
-            team = board.registerNewTeam(teamName);
-            team.addEntry(entry);
-            obj.getScore(entry).setScore(score);
-        }
-        team.prefix(ColorUtil.parse(text));
+    private void updateScoreboardLine(org.bukkit.scoreboard.Objective obj, int scoreValue, String entry, String text) {
+        org.bukkit.scoreboard.Score score = obj.getScore(entry);
+        score.setScore(scoreValue);
+        score.customName(ColorUtil.parse(text));
     }
 
     private void handleRoundTimeout() {
@@ -1676,7 +1791,10 @@ public class InvasionManager {
 
     private void handleRoundClear() {
         try {
-            if (roundTimerTask != null) roundTimerTask.cancel();
+            if (roundTimerTask != null) {
+                roundTimerTask.cancel();
+                roundTimerTask = null;
+            }
             if (bossFightManager != null) {
                 bossFightManager.cleanup();
             }
@@ -1713,7 +1831,7 @@ public class InvasionManager {
                     
                     int wavePoints = plugin.getConfig().getInt("settings.points.wave-survived", 100);
                     addZCoins(p, wavePoints, "Ronda Superada");
-                    plugin.getDatabaseManager().updateHighestWaveAsync(p.getUniqueId(), currentRound);
+                    plugin.getStatsCacheService().recordHighestWave(p.getUniqueId(), currentRound);
 
                     if (Math.random() * 100 <= rareChance) {
                         if (rareCmd != null && !rareCmd.isEmpty()) {
@@ -1765,9 +1883,13 @@ public class InvasionManager {
                 broadcastToArena(currentArena, "<gradient:#f6d365:#fda085><b>[⏱]</b></gradient> <yellow>La siguiente ronda comenzará en </yellow><red><b>10 segundos</b></red><yellow>...</yellow>");
             }
             
-            new BukkitRunnable() {
+            if (nextRoundTask != null) {
+                nextRoundTask.cancel();
+            }
+            nextRoundTask = new BukkitRunnable() {
                 @Override
                 public void run() {
+                    nextRoundTask = null;
                     if (invasionActive) {
                         startRound();
                     }
@@ -1798,7 +1920,7 @@ public class InvasionManager {
         for (UUID pid : participants) {
             Player p = Bukkit.getPlayer(pid);
             if (p != null && isAliveParticipant(p)) {
-                plugin.getDatabaseManager().addInvasionSurvivedAsync(pid);
+                plugin.getStatsCacheService().recordInvasionSurvived(pid);
             }
         }
         for (Player p : Bukkit.getOnlinePlayers()) {
@@ -2161,6 +2283,13 @@ public class InvasionManager {
             roundTimerTask.cancel();
             roundTimerTask = null;
         }
+        if (nextRoundTask != null) {
+            nextRoundTask.cancel();
+            nextRoundTask = null;
+        }
+        lastScoreboardLines.clear();
+        lastScoreboardRawTitle = null;
+        lastScoreboardTitleComponent = null;
         
         if (lobbyTask != null) {
             lobbyTask.cancel();
@@ -2193,9 +2322,13 @@ public class InvasionManager {
             }
         }
         
+        // Capturar espectadores ANTES de que reviveManager.cleanup() vacíe el conjunto
+        Set<UUID> allInvolved = new HashSet<>(participants);
         if (reviveManager != null) {
+            allInvolved.addAll(reviveManager.getSpectators());
             reviveManager.cleanup();
         }
+        allInvolved.addAll(eliminatedPlayers);
 
         if (plugin.getPowerUpManager() != null) {
             plugin.getPowerUpManager().cleanup();
@@ -2219,11 +2352,15 @@ public class InvasionManager {
         playerZCoins.clear();
 
         ArenaData arena = getArenaData();
-        for (UUID pid : new ArrayList<>(participants)) {
+
+        for (UUID pid : allInvolved) {
             Player p = Bukkit.getPlayer(pid);
-            if (p != null) {
+            if (p != null && p.isOnline()) {
                 clearPlayerCombatEffects(p);
                 refreshPlayerVisibility(p);
+                if (p.getGameMode() == GameMode.SPECTATOR) {
+                    p.setGameMode(GameMode.SURVIVAL);
+                }
                 if (arena != null && arena.isInside(p.getLocation())) {
                     Location targetLoc = p.getRespawnLocation();
                     if (targetLoc == null || arena.isInside(targetLoc)) {
@@ -2306,6 +2443,17 @@ public class InvasionManager {
                     double consolationPrize = 150.0 * currentRound;
                     plugin.getHookManager().getVault().giveMoney(p, consolationPrize);
                     ColorUtil.sendMessage(p, "<gradient:#ffaa00:#ff5500><b>☠ ¡Derrota!</b></gradient> <gray>Premio de consolación por alcanzar la ronda " + currentRound + ":</gray> <yellow><b>$" + consolationPrize + "</b></yellow>");
+                    if (reviveManager != null) {
+                        for (UUID specId : reviveManager.getSpectators()) {
+                            if (specId.equals(id)) continue;
+                            eliminatedPlayers.add(specId);
+                            Player specPlayer = Bukkit.getPlayer(specId);
+                            if (specPlayer != null && specPlayer.isOnline()) {
+                                plugin.getHookManager().getVault().giveMoney(specPlayer, consolationPrize);
+                                ColorUtil.sendMessage(specPlayer, "<gradient:#ffaa00:#ff5500><b>☠ ¡Derrota!</b></gradient> <gray>Premio de consolación por alcanzar la ronda " + currentRound + ":</gray> <yellow><b>$" + consolationPrize + "</b></yellow>");
+                            }
+                        }
+                    }
                     if (arena != null) {
                         broadcastToArena(arena, "<gradient:#ff0000:#aa0000><b>☠ ¡Todos los defensores han caído! La invasión ha terminado en derrota.</b></gradient>");
                     }
@@ -2326,13 +2474,13 @@ public class InvasionManager {
 
     public boolean isInvasionActive() { return invasionActive; }
     public int getCurrentRound() { return currentRound; }
-    public List<UUID> getActiveZombies() { return activeZombies; }
+    public Set<UUID> getActiveZombies() { return activeZombies; }
     
     public void addKill(Player p) {
         if (isPlayerParticipant(p)) {
             playerKills.put(p.getUniqueId(), playerKills.getOrDefault(p.getUniqueId(), 0) + 1);
             playerRoundKills.put(p.getUniqueId(), playerRoundKills.getOrDefault(p.getUniqueId(), 0) + 1);
-            plugin.getDatabaseManager().addGlobalKillAsync(p.getUniqueId());
+            plugin.getStatsCacheService().recordGlobalKill(p.getUniqueId());
         }
     }
     

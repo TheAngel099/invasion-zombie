@@ -28,6 +28,7 @@ import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerItemConsumeEvent;
 import org.bukkit.event.player.PlayerItemDamageEvent;
+import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.persistence.PersistentDataType;
@@ -48,15 +49,8 @@ public class ArenaInteractionListener implements Listener {
         this.plugin = plugin;
     }
 
-    @EventHandler
-    public void onItemDamage(PlayerItemDamageEvent event) {
-        if (!plugin.getInvasionManager().isInvasionActive()) return;
+    // La durabilidad de armaduras y armas se desgasta de forma natural durante el combate en la invasión
 
-        Player p = event.getPlayer();
-        if (plugin.getInvasionManager().hasRemainingLives(p)) {
-            event.setCancelled(true);
-        }
-    }
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onPlayerDropItem(PlayerDropItemEvent event) {
@@ -175,8 +169,14 @@ public class ArenaInteractionListener implements Listener {
                 }
             }
 
-            // Uso del Desfibrilador de Emergencia
+            // Uso del Desfibrilador de Emergencia (evitar doble disparo si también hay desfibrilador en mano principal)
             if (item.hasItemMeta() && item.getItemMeta().getPersistentDataContainer().has(InvasionKeys.DEFIBRILLATOR, PersistentDataType.STRING)) {
+                if (event.getHand() == EquipmentSlot.OFF_HAND) {
+                    ItemStack mainItem = p.getInventory().getItemInMainHand();
+                    if (mainItem.hasItemMeta() && mainItem.getItemMeta().getPersistentDataContainer().has(InvasionKeys.DEFIBRILLATOR, PersistentDataType.STRING)) {
+                        return;
+                    }
+                }
                 if (event.getAction() == Action.RIGHT_CLICK_AIR || event.getAction() == Action.RIGHT_CLICK_BLOCK) {
                     event.setCancelled(true);
                     ReviveManager rm = plugin.getInvasionManager().getReviveManager();
@@ -277,6 +277,7 @@ public class ArenaInteractionListener implements Listener {
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onPlayerInteractAtEntity(PlayerInteractAtEntityEvent event) {
         if (!plugin.getInvasionManager().isInvasionActive()) return;
+        if (event.getHand() != EquipmentSlot.HAND) return;
         Entity entity = event.getRightClicked();
         if (entity instanceof ArmorStand stand) {
             var pdc = stand.getPersistentDataContainer();
@@ -290,6 +291,7 @@ public class ArenaInteractionListener implements Listener {
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onPlayerInteractEntity(PlayerInteractEntityEvent event) {
         if (!plugin.getInvasionManager().isInvasionActive()) return;
+        if (event.getHand() != EquipmentSlot.HAND) return;
         Entity entity = event.getRightClicked();
         if (entity == null) return;
 

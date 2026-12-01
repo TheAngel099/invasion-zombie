@@ -19,9 +19,11 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.inventory.ClickType;
+import org.bukkit.event.inventory.CraftItemEvent;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.event.inventory.InventoryType;
+import org.bukkit.event.inventory.PrepareItemCraftEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
@@ -47,6 +49,13 @@ public class ArenaMenuListener implements Listener {
 
     @EventHandler
     public void onInventoryClick(InventoryClickEvent event) {
+        // Manejo de la GUI Top Global (permitido incluso para espectadores sin poder extraer ítems)
+        if (event.getView().getTopInventory().getHolder() instanceof com.appfel.zombieinvasion.leaderboard.TopGlobalHolder) {
+            event.setCancelled(true);
+            plugin.getTopGlobalGui().handleClick(event);
+            return;
+        }
+
         // Bloquear cualquier interacción de inventario a espectadores
         if (event.getWhoClicked() instanceof Player player && plugin.getInvasionManager().isSpectator(player)) {
             event.setCancelled(true);
@@ -140,10 +149,26 @@ public class ArenaMenuListener implements Listener {
         // 1. Prevenir almacenar o mover ítems exclusivos de invasión en contenedores ajenos (cofres, barriles, shulkers, ender chest, etc.)
         if (!(event.getView().getTopInventory().getHolder() instanceof InvasionShopHolder)) {
             Inventory top = event.getView().getTopInventory();
-            if (top.getType() != InventoryType.CRAFTING && top.getType() != InventoryType.PLAYER) {
-                ItemStack current = event.getCurrentItem();
-                ItemStack cursor = event.getCursor();
+            ItemStack current = event.getCurrentItem();
+            ItemStack cursor = event.getCursor();
 
+            // Bloquear meter o sacar ítems de invasión en sacos (Bundles)
+            boolean cursorIsBundle = cursor != null && cursor.getType() == Material.BUNDLE;
+            boolean currentIsBundle = current != null && current.getType() == Material.BUNDLE;
+            if ((cursorIsBundle && plugin.getInvasionManager().isInvasionItem(current)) ||
+                (currentIsBundle && plugin.getInvasionManager().isInvasionItem(cursor))) {
+                event.setCancelled(true);
+                event.getWhoClicked().sendMessage(ColorUtil.colorize("&c[!] No puedes guardar objetos exclusivos de la invasión en un saco (Bundle)."));
+                return;
+            }
+
+            // Bloquear doble clic (DOUBLE_CLICK) para recolectar ítems de invasión hacia el cursor
+            if (event.getClick() == ClickType.DOUBLE_CLICK && plugin.getInvasionManager().isInvasionItem(cursor)) {
+                event.setCancelled(true);
+                return;
+            }
+
+            if (top.getType() != InventoryType.CRAFTING && top.getType() != InventoryType.PLAYER) {
                 // Bloquear intercambio rápido por número de hotbar (1-9)
                 if (event.getClick() == ClickType.NUMBER_KEY) {
                     int hotbarSlot = event.getHotbarButton();
@@ -445,7 +470,17 @@ public class ArenaMenuListener implements Listener {
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onInventoryDrag(InventoryDragEvent event) {
+        if (event.getWhoClicked() instanceof Player player && plugin.getInvasionManager().isSpectator(player)) {
+            event.setCancelled(true);
+            return;
+        }
+
         Inventory top = event.getView().getTopInventory();
+        if (top.getHolder() instanceof com.appfel.zombieinvasion.leaderboard.TopGlobalHolder) {
+            event.setCancelled(true);
+            return;
+        }
+
         // Manejo especial para el editor de recompensas de victoria
         if (top.getHolder() instanceof com.appfel.zombieinvasion.rewards.VictoryRewardEditorHolder) {
             int topSize = top.getSize();
@@ -591,6 +626,32 @@ public class ArenaMenuListener implements Listener {
             p.playSound(p.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 1f, 1.2f);
             p.sendMessage(ColorUtil.colorize("&a¡Has comprado &e" + itemName + " &apor &6$" + (int)cost + "&a!"));
             return true;
+        }
+    }
+
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onPrepareCraft(PrepareItemCraftEvent event) {
+        if (event.getInventory() == null) return;
+        for (ItemStack item : event.getInventory().getMatrix()) {
+            if (item != null && plugin.getInvasionManager().isInvasionItem(item)) {
+                event.getInventory().setResult(null);
+                return;
+            }
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onCraftItem(CraftItemEvent event) {
+        if (event.getInventory() == null) return;
+        for (ItemStack item : event.getInventory().getMatrix()) {
+            if (item != null && plugin.getInvasionManager().isInvasionItem(item)) {
+                event.setCancelled(true);
+                if (event.getWhoClicked() instanceof Player p) {
+                    p.sendMessage(ColorUtil.colorize("&c[!] No puedes utilizar objetos de la invasión para fabricar recetas."));
+                }
+                return;
+            }
         }
     }
 }

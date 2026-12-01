@@ -43,4 +43,6 @@ max-ammo:
   health-restored: 8.0
   title: "<gradient:#11998e:#38ef7d><b>🛡 ¡MUNICIÓN MÁXIMA!</b></gradient>"
   subtitle: "<yellow>Activado por <white>%player%"
-  broadcast: "<gradient:#11998e:#38ef7d><b>🛡 POWER-UP:</b></gradient> <green>¡MUNICIÓN MÁXIMA! Armaduras reparadas, flechas recargadas y salud restaurada.</green>"
+  broadcast: "<gradient:#11998e:#38ef7d><b>🛡 POWER-UP:</b></gradient> <green>¡MUNICIÓN MÁXIMA! Flechas recargadas y salud restaurada.</green>"
+  repair-armor: false
+

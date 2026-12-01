@@ -14,6 +14,9 @@ import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.Damageable;
+import org.bukkit.inventory.meta.ItemMeta;
+import org.bukkit.persistence.PersistentDataType;
+import com.appfel.zombieinvasion.invasion.InvasionKeys;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
 import org.bukkit.scheduler.BukkitTask;
@@ -247,27 +250,37 @@ public class PowerUpManager {
                 case MAX_AMMO -> {
                     int arrows = config != null ? config.getInt("max-ammo.arrows-given", 32) : 32;
                     double hpRestore = config != null ? config.getDouble("max-ammo.health-restored", 8.0) : 8.0;
+                    boolean repairArmor = config != null && config.getBoolean("max-ammo.repair-armor", false);
                     String broadcast = config != null 
-                        ? config.getString("max-ammo.broadcast", "<gradient:#11998e:#38ef7d><b>🛡 POWER-UP:</b></gradient> <green>¡MUNICIÓN MÁXIMA! Armaduras reparadas, flechas recargadas y salud restaurada.</green>")
-                        : "<gradient:#11998e:#38ef7d><b>🛡 POWER-UP:</b></gradient> <green>¡MUNICIÓN MÁXIMA! Armaduras reparadas, flechas recargadas y salud restaurada.</green>";
+                        ? config.getString("max-ammo.broadcast", "<gradient:#11998e:#38ef7d><b>🛡 POWER-UP:</b></gradient> <green>¡MUNICIÓN MÁXIMA! Flechas recargadas y salud restaurada.</green>")
+                        : "<gradient:#11998e:#38ef7d><b>🛡 POWER-UP:</b></gradient> <green>¡MUNICIÓN MÁXIMA! Flechas recargadas y salud restaurada.</green>";
                     plugin.getInvasionManager().broadcastToArena(broadcast.replace("%player%", collector.getName()));
 
                     for (Player p : plugin.getInvasionManager().getAliveParticipants()) {
-                        // 1. Reparar armaduras y mano principal
-                        for (ItemStack item : p.getInventory().getArmorContents()) {
-                            if (item != null && item.getItemMeta() instanceof Damageable dmg) {
+                        // 1. Reparar armaduras solo si está explícitamente activado en la configuración
+                        if (repairArmor) {
+                            for (ItemStack item : p.getInventory().getArmorContents()) {
+                                if (item != null && item.getItemMeta() instanceof Damageable dmg) {
+                                    dmg.setDamage(0);
+                                    item.setItemMeta(dmg);
+                                }
+                            }
+                            ItemStack mainHand = p.getInventory().getItemInMainHand();
+                            if (mainHand != null && mainHand.getItemMeta() instanceof Damageable dmg) {
                                 dmg.setDamage(0);
-                                item.setItemMeta(dmg);
+                                mainHand.setItemMeta(dmg);
                             }
                         }
-                        ItemStack mainHand = p.getInventory().getItemInMainHand();
-                        if (mainHand.getItemMeta() instanceof Damageable dmg) {
-                            dmg.setDamage(0);
-                            mainHand.setItemMeta(dmg);
-                        }
 
-                        // 2. Dar flechas
-                        p.getInventory().addItem(new ItemStack(Material.ARROW, arrows));
+                        // 2. Dar flechas tácticas exclusivas de la invasión (se purgan al salir de la arena)
+                        ItemStack combatArrows = new ItemStack(Material.ARROW, arrows);
+                        ItemMeta arMeta = combatArrows.getItemMeta();
+                        if (arMeta != null) {
+                            arMeta.displayName(ColorUtil.parse("<yellow><b>Flechas de Combate (Invasión)</b></yellow>"));
+                            arMeta.getPersistentDataContainer().set(InvasionKeys.SHOP_ITEM, PersistentDataType.BOOLEAN, true);
+                            combatArrows.setItemMeta(arMeta);
+                        }
+                        p.getInventory().addItem(combatArrows);
 
                         // 3. Restaurar comida
                         p.setFoodLevel(20);

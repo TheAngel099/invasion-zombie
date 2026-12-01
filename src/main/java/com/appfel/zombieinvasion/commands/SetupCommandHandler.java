@@ -73,6 +73,7 @@ public class SetupCommandHandler {
             case "zombie", "zombies", "zombiespawn", "zombiespawns" -> handleZombieSpawns(sender, args);
             case "forge", "forja", "packapunch" -> handleForge(sender, args);
             case "box", "mysterybox", "caja" -> handleMysteryBox(sender, args);
+            case "top", "leaderboard", "ranking" -> handleTopHologram(sender, args);
             case "crystal", "cristal", "crystals" -> ColorUtil.sendMessage(sender, "<yellow>ℹ La característica de Cristales del Boss ha sido eliminada. La Fase 2 del Jefe ahora invoca guardias de élite directamente.</yellow>");
             case "status", "check", "info", "estado" -> showSetupStatus(sender);
             case "purge", "clear", "clearmobs", "purgarmobs" -> {
@@ -91,6 +92,47 @@ public class SetupCommandHandler {
             }
         }
         return true;
+    }
+
+    /**
+     * Configura el holograma rotativo único de Top Global (/invasion setup top [set|remove|interval <seg>])
+     */
+    private void handleTopHologram(CommandSender sender, String[] args) {
+        String action = args.length > 2 ? args[2].toLowerCase() : "set";
+        var holoManager = plugin.getLeaderboardHologramManager();
+        switch (action) {
+            case "set", "here" -> {
+                if (!(sender instanceof Player p)) {
+                    ColorUtil.sendMessage(sender, "<red>✘ Solo un jugador puede fijar la ubicación del holograma.</red>");
+                    return;
+                }
+                Location target = p.getLocation().clone().add(0, 1.8, 0);
+                holoManager.setLocation(target);
+                ColorUtil.sendMessage(sender, "<gradient:#43e97b:#38f9d7><b>✔ Holograma rotativo Top Global colocado en tu posición.</b></gradient>");
+                p.playSound(p.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 1f, 1.2f);
+            }
+            case "remove", "clear", "delete" -> {
+                if (holoManager.removeLocation()) {
+                    ColorUtil.sendMessage(sender, "<yellow>✔ Holograma Top Global eliminado.</yellow>");
+                } else {
+                    ColorUtil.sendMessage(sender, "<gray>No había ningún holograma Top Global configurado.</gray>");
+                }
+            }
+            case "interval", "rotacion", "time" -> {
+                if (args.length <= 3) {
+                    ColorUtil.sendMessage(sender, "<red>✘ Uso: /invasion setup top interval <segundos (5-300)></red>");
+                    return;
+                }
+                try {
+                    int sec = Integer.parseInt(args[3]);
+                    holoManager.setRotationSeconds(sec);
+                    ColorUtil.sendMessage(sender, "<green>✔ Intervalo de rotación actualizado a <yellow>" + Math.max(5, Math.min(300, sec)) + "s</yellow>.</green>");
+                } catch (NumberFormatException ex) {
+                    ColorUtil.sendMessage(sender, "<red>✘ Número inválido: " + args[3] + "</red>");
+                }
+            }
+            default -> ColorUtil.sendMessage(sender, "<gray>Uso: <aqua>/invasion setup top <set|remove|interval <seg>></aqua></gray>");
+        }
     }
 
     /**
@@ -135,6 +177,9 @@ public class SetupCommandHandler {
         plugin.getConfig().set("settings.arena.radius", radius);
         plugin.getConfig().set("settings.arena.height", height);
         plugin.saveConfig();
+        if (plugin.getInvasionManager() != null) {
+            plugin.getInvasionManager().invalidateArenaCache();
+        }
 
         loc.getWorld().spawnParticle(Particle.END_ROD, loc.clone().add(0, 1.0, 0), 35, 0.4, 0.8, 0.4, 0.05);
         p.playSound(loc, Sound.BLOCK_BEACON_ACTIVATE, 1.2f, 1.0f);
@@ -162,6 +207,9 @@ public class SetupCommandHandler {
             }
             plugin.getConfig().set("settings.arena.radius", radius);
             plugin.saveConfig();
+        if (plugin.getInvasionManager() != null) {
+            plugin.getInvasionManager().invalidateArenaCache();
+        }
 
             ColorUtil.sendMessage(sender, "<gradient:#43e97b:#38f9d7><b>✔ Radio Actualizado:</b> Ahora el límite de la arena es de <yellow>" + radius + " bloques</yellow>.</gradient>");
             if (!plugin.getConfig().getBoolean("settings.arena.configured", false)) {
@@ -189,6 +237,9 @@ public class SetupCommandHandler {
             }
             plugin.getConfig().set("settings.arena.height", height);
             plugin.saveConfig();
+        if (plugin.getInvasionManager() != null) {
+            plugin.getInvasionManager().invalidateArenaCache();
+        }
 
             ColorUtil.sendMessage(sender, "<gradient:#43e97b:#38f9d7><b>✔ Altura Máxima Actualizada:</b> Ahora el límite vertical es de <yellow>" + height + " bloques</yellow> desde el centro.</gradient>");
             ColorUtil.sendMessage(sender, "<gray>Cualquier jugador que suba al techo o supere esta altura será expulsado inmediatamente.</gray>");
@@ -217,6 +268,9 @@ public class SetupCommandHandler {
         plugin.getConfig().set("settings.arena.player-spawn.yaw", loc.getYaw());
         plugin.getConfig().set("settings.arena.player-spawn.pitch", loc.getPitch());
         plugin.saveConfig();
+        if (plugin.getInvasionManager() != null) {
+            plugin.getInvasionManager().invalidateArenaCache();
+        }
 
         loc.getWorld().spawnParticle(Particle.TOTEM_OF_UNDYING, loc.clone().add(0, 1.0, 0), 25, 0.3, 0.5, 0.3, 0.1);
         p.playSound(loc, Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.4f);
@@ -252,6 +306,9 @@ public class SetupCommandHandler {
             case "clear", "reset" -> {
                 plugin.getConfig().set("settings.arena.zombie-spawns", new ArrayList<String>());
                 plugin.saveConfig();
+        if (plugin.getInvasionManager() != null) {
+            plugin.getInvasionManager().invalidateArenaCache();
+        }
                 ColorUtil.sendMessage(sender, "<gradient:#43e97b:#38f9d7><b>✔ Lista Limpiada:</b> Se han borrado todos los puntos de spawn de zombies.</gradient>");
             }
             case "add" -> {
@@ -264,6 +321,9 @@ public class SetupCommandHandler {
                 spawns.add(loc.getWorld().getName() + "," + loc.getX() + "," + loc.getY() + "," + loc.getZ());
                 plugin.getConfig().set("settings.arena.zombie-spawns", spawns);
                 plugin.saveConfig();
+        if (plugin.getInvasionManager() != null) {
+            plugin.getInvasionManager().invalidateArenaCache();
+        }
 
                 loc.getWorld().spawnParticle(Particle.FLAME, loc.clone().add(0, 0.5, 0), 20, 0.3, 0.4, 0.3, 0.02);
                 p.playSound(loc, Sound.ENTITY_ZOMBIE_AMBIENT, 1.0f, 1.2f);
@@ -286,6 +346,9 @@ public class SetupCommandHandler {
         if (action.equals("clear") || action.equals("reset")) {
             plugin.getConfig().set("settings.arena.forge-location", null);
             plugin.saveConfig();
+        if (plugin.getInvasionManager() != null) {
+            plugin.getInvasionManager().invalidateArenaCache();
+        }
             ColorUtil.sendMessage(sender, "<gradient:#43e97b:#38f9d7><b>✔ Altar de Forja Reseteado:</b> Se autogenerará dinámicamente al este del centro de la arena.</gradient>");
             return;
         }
@@ -301,6 +364,9 @@ public class SetupCommandHandler {
         plugin.getConfig().set("settings.arena.forge-location.y", loc.getBlockY());
         plugin.getConfig().set("settings.arena.forge-location.z", loc.getBlockZ());
         plugin.saveConfig();
+        if (plugin.getInvasionManager() != null) {
+            plugin.getInvasionManager().invalidateArenaCache();
+        }
 
         loc.getWorld().spawnParticle(Particle.PORTAL, loc.clone().add(0.5, 1.0, 0.5), 40, 0.5, 0.5, 0.5, 0.1);
         p.playSound(loc, Sound.BLOCK_ENCHANTMENT_TABLE_USE, 1.2f, 1.0f);
@@ -336,6 +402,9 @@ public class SetupCommandHandler {
             case "clear", "reset" -> {
                 plugin.getConfig().set("settings.arena.mystery-boxes", new ArrayList<String>());
                 plugin.saveConfig();
+        if (plugin.getInvasionManager() != null) {
+            plugin.getInvasionManager().invalidateArenaCache();
+        }
                 ColorUtil.sendMessage(sender, "<gradient:#43e97b:#38f9d7><b>✔ Cajas Reseteadas:</b> Se han eliminado las ubicaciones de cajas misteriosas (se autogenerará dinámicamente).</gradient>");
             }
             case "add", "set" -> {
@@ -348,6 +417,9 @@ public class SetupCommandHandler {
                 boxes.add(loc.getWorld().getName() + "," + loc.getBlockX() + "," + loc.getBlockY() + "," + loc.getBlockZ());
                 plugin.getConfig().set("settings.arena.mystery-boxes", boxes);
                 plugin.saveConfig();
+        if (plugin.getInvasionManager() != null) {
+            plugin.getInvasionManager().invalidateArenaCache();
+        }
 
                 loc.getWorld().spawnParticle(Particle.FIREWORK, loc.clone().add(0.5, 1.0, 0.5), 30, 0.4, 0.4, 0.4, 0.05);
                 p.playSound(loc, Sound.BLOCK_CHEST_OPEN, 1.2f, 1.1f);

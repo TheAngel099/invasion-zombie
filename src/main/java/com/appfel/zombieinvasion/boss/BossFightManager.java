@@ -2,14 +2,9 @@ package com.appfel.zombieinvasion.boss;
 
 import com.appfel.zombieinvasion.ZombieInvasionPlugin;
 import com.appfel.zombieinvasion.invasion.ArenaData;
-import com.appfel.zombieinvasion.invasion.InvasionKeys;
-import com.appfel.zombieinvasion.utils.ColorUtil;
-import org.bukkit.Sound;
-import org.bukkit.entity.EnderCrystal;
+import org.bukkit.Bukkit;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
-import org.bukkit.entity.Player;
-import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.scheduler.BukkitTask;
 
 import java.util.Map;
@@ -30,12 +25,17 @@ public class BossFightManager {
 
     public void registerBoss(LivingEntity boss, int round, ArenaData arena) {
         if (boss == null) return;
+        BossController prev = activeBosses.remove(boss.getUniqueId());
+        if (prev != null) {
+            prev.cleanup();
+        }
         BossController controller = new BossController(boss, round, arena);
         activeBosses.put(boss.getUniqueId(), controller);
         controller.start(plugin, this);
     }
 
     public void unregisterBoss(UUID bossId) {
+        if (bossId == null) return;
         BossController controller = activeBosses.remove(bossId);
         if (controller != null) {
             controller.cleanup();
@@ -43,17 +43,20 @@ public class BossFightManager {
     }
 
     public boolean isBoss(UUID entityId) {
-        return activeBosses.containsKey(entityId);
+        return entityId != null && activeBosses.containsKey(entityId);
     }
 
     public BossController getController(UUID bossId) {
-        return activeBosses.get(bossId);
+        return bossId != null ? activeBosses.get(bossId) : null;
     }
 
     public void registerActiveTask(UUID bossId, BukkitTask task) {
+        if (bossId == null || task == null) return;
         BossController controller = activeBosses.get(bossId);
         if (controller != null) {
             controller.registerAttackTask(task);
+        } else {
+            task.cancel();
         }
     }
 
@@ -62,18 +65,17 @@ public class BossFightManager {
      * Retorna el daño permitido.
      */
     public double processBossDamage(LivingEntity boss, double attemptedDamage, Entity damager) {
-        UUID bossId = boss.getUniqueId();
-        BossController controller = activeBosses.get(bossId);
+        if (boss == null) return attemptedDamage;
+        BossController controller = activeBosses.get(boss.getUniqueId());
         if (controller == null) return attemptedDamage;
 
-        // Si aún no ha activado la Fase 2 (Modo Furia y esbirros), activar al llegar al 50% HP
         if (!controller.isPhase2Triggered()) {
             double currentHp = boss.getHealth();
             double halfHp = controller.getMaxHealth() * 0.5;
 
             if (currentHp - attemptedDamage <= halfHp) {
                 double clampedDamage = Math.max(0.0, currentHp - halfHp);
-                org.bukkit.Bukkit.getScheduler().runTask(plugin, () -> {
+                Bukkit.getScheduler().runTask(plugin, () -> {
                     if (boss.isValid() && !boss.isDead()) {
                         controller.triggerPhase2(plugin, this);
                     }

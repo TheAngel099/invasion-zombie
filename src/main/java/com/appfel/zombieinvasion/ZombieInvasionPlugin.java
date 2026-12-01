@@ -36,6 +36,10 @@ public class ZombieInvasionPlugin extends JavaPlugin {
     private com.appfel.zombieinvasion.config.ConfigManager configManager;
     private com.appfel.zombieinvasion.rewards.VictoryRewardManager victoryRewardManager;
     private com.appfel.zombieinvasion.invasion.ZombieVariantManager zombieVariantManager;
+    private com.appfel.zombieinvasion.leaderboard.StatsCacheService statsCacheService;
+    private com.appfel.zombieinvasion.leaderboard.TopGlobalGui topGlobalGui;
+    private com.appfel.zombieinvasion.leaderboard.LeaderboardHologramManager leaderboardHologramManager;
+    private com.appfel.zombieinvasion.leaderboard.TopCommandHandler topCommandHandler;
 
     @Override
     public void onEnable() {
@@ -51,7 +55,6 @@ public class ZombieInvasionPlugin extends JavaPlugin {
         this.victoryRewardManager.init();
 
         this.zombieVariantManager = new com.appfel.zombieinvasion.invasion.ZombieVariantManager(this);
-        this.zombieVariantManager.loadConfig();
 
         com.appfel.zombieinvasion.invasion.InvasionKeys.init(this);
         reloadAllConfigs();
@@ -66,10 +69,17 @@ public class ZombieInvasionPlugin extends JavaPlugin {
         this.hookManager.setupHooks();
 
         this.databaseManager = new DatabaseManager(this);
+        this.statsCacheService = new com.appfel.zombieinvasion.leaderboard.StatsCacheService(this, this.databaseManager);
+        this.topGlobalGui = new com.appfel.zombieinvasion.leaderboard.TopGlobalGui(this, this.statsCacheService);
+        this.leaderboardHologramManager = new com.appfel.zombieinvasion.leaderboard.LeaderboardHologramManager(this, this.statsCacheService);
+        this.topCommandHandler = new com.appfel.zombieinvasion.leaderboard.TopCommandHandler(this, this.statsCacheService, this.topGlobalGui, this.leaderboardHologramManager);
         this.powerUpManager = new com.appfel.zombieinvasion.powerup.PowerUpManager(this);
         this.invasionManager = new InvasionManager(this);
         this.invasionManager.purgeArenaMonsters();
         this.invasionManager.purgeArenaHolograms(false);
+
+        this.statsCacheService.start();
+        this.leaderboardHologramManager.loadAndStart();
 
         this.invasionTask = new com.appfel.zombieinvasion.invasion.InvasionTask(this);
         this.invasionTask.startTimer();
@@ -78,6 +88,7 @@ public class ZombieInvasionPlugin extends JavaPlugin {
         getServer().getPluginManager().registerEvents(new ArenaPlayerListener(this), this);
         getServer().getPluginManager().registerEvents(new ArenaMenuListener(this), this);
         getServer().getPluginManager().registerEvents(new ArenaInteractionListener(this), this);
+        getServer().getPluginManager().registerEvents(this.leaderboardHologramManager, this);
         com.appfel.zombieinvasion.commands.InvasionCommand invasionCmd = new com.appfel.zombieinvasion.commands.InvasionCommand(this);
         if (getCommand("invasion") != null) {
             getCommand("invasion").setExecutor(invasionCmd);
@@ -96,9 +107,10 @@ public class ZombieInvasionPlugin extends JavaPlugin {
                 }
 
                 if (!invasionManager.isInvasionActive()) {
-                    // Durante el lobby o fuera de combate, garantizar que ningún mob hostil permanezca en la arena
+                    // Durante el lobby o fuera de combate, limpiar hostiles solo si el chunk de la arena está cargado
                     org.bukkit.Location aLoc = arena.toLocation();
-                    if (aLoc != null && aLoc.getWorld() != null) {
+                    if (aLoc != null && aLoc.getWorld() != null
+                            && aLoc.getWorld().isChunkLoaded(aLoc.getBlockX() >> 4, aLoc.getBlockZ() >> 4)) {
                         for (org.bukkit.entity.Entity ent : aLoc.getWorld().getNearbyEntities(aLoc, arena.radius() + 5.0, Math.max(arena.radius() + 5.0, 35.0), arena.radius() + 5.0)) {
                             if (ent instanceof org.bukkit.entity.Monster || ent instanceof org.bukkit.entity.Phantom || ent instanceof org.bukkit.entity.Slime) {
                                 ent.remove();
@@ -179,6 +191,12 @@ public class ZombieInvasionPlugin extends JavaPlugin {
         if (zombieVariantManager != null) {
             zombieVariantManager.cleanup();
         }
+        if (leaderboardHologramManager != null) {
+            leaderboardHologramManager.cleanup();
+        }
+        if (statsCacheService != null) {
+            statsCacheService.cleanup();
+        }
         if (databaseManager != null) {
             databaseManager.shutdown();
         }
@@ -200,16 +218,20 @@ public class ZombieInvasionPlugin extends JavaPlugin {
     public void reloadAllConfigs() {
         if (configManager != null) {
             configManager.loadAll();
+            mobsConfig = configManager.getMobsConfig();
         } else {
             saveDefaultConfig();
             reloadConfig();
+            File mobsFile = new File(getDataFolder(), "mobs.yml");
+            if (!mobsFile.exists()) {
+                saveResource("mobs.yml", false);
+            }
+            mobsConfig = YamlConfiguration.loadConfiguration(mobsFile);
         }
 
-        File mobsFile = new File(getDataFolder(), "mobs.yml");
-        if (!mobsFile.exists()) {
-            saveResource("mobs.yml", false);
+        if (invasionManager != null) {
+            invasionManager.invalidateArenaCache();
         }
-        mobsConfig = YamlConfiguration.loadConfiguration(mobsFile);
 
         if (zombieVariantManager != null) {
             zombieVariantManager.loadConfig();
@@ -267,5 +289,21 @@ public class ZombieInvasionPlugin extends JavaPlugin {
 
     public com.appfel.zombieinvasion.logger.PluginLogManager getLogManager() {
         return logManager;
+    }
+
+    public com.appfel.zombieinvasion.leaderboard.StatsCacheService getStatsCacheService() {
+        return statsCacheService;
+    }
+
+    public com.appfel.zombieinvasion.leaderboard.TopGlobalGui getTopGlobalGui() {
+        return topGlobalGui;
+    }
+
+    public com.appfel.zombieinvasion.leaderboard.LeaderboardHologramManager getLeaderboardHologramManager() {
+        return leaderboardHologramManager;
+    }
+
+    public com.appfel.zombieinvasion.leaderboard.TopCommandHandler getTopCommandHandler() {
+        return topCommandHandler;
     }
 }

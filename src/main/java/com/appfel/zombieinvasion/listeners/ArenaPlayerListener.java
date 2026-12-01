@@ -21,9 +21,6 @@ import org.bukkit.event.player.PlayerTeleportEvent;
 import org.bukkit.event.player.PlayerToggleSneakEvent;
 import org.bukkit.potion.PotionEffectType;
 
-import java.util.ArrayList;
-import java.util.UUID;
-
 /**
  * Listener modular especializado en el ciclo de vida, reaparición, desconexión y límites espaciales del jugador.
  */
@@ -35,13 +32,12 @@ public class ArenaPlayerListener implements Listener {
         this.plugin = plugin;
     }
 
-    @EventHandler(priority = EventPriority.HIGH)
+    @EventHandler(priority = EventPriority.LOWEST)
     public void onPlayerDeath(PlayerDeathEvent event) {
         Player p = event.getEntity();
         p.setInvisible(false);
         p.removePotionEffect(PotionEffectType.INVISIBILITY);
 
-        // Limpiar ítems exclusivos de invasión de los drops para que nunca caigan al suelo
         event.getDrops().removeIf(plugin.getInvasionManager()::isInvasionItem);
 
         if (!plugin.getInvasionManager().isInvasionActive()) return;
@@ -54,7 +50,6 @@ public class ArenaPlayerListener implements Listener {
 
             plugin.getInvasionManager().handlePlayerDeath(p);
 
-            // Auto respawn si aún le quedan vidas o si pasó a modo espectador
             if (plugin.getInvasionManager().hasRemainingLives(p) || plugin.getInvasionManager().isSpectator(p)) {
                 Bukkit.getScheduler().runTaskLater(plugin, () -> {
                     if (p.isOnline() && p.isDead()) {
@@ -62,6 +57,18 @@ public class ArenaPlayerListener implements Listener {
                     }
                 }, 2L);
             }
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST)
+    public void onPlayerDeathSafety(PlayerDeathEvent event) {
+        if (!plugin.getInvasionManager().isInvasionActive()) return;
+        Player p = event.getEntity();
+        if (plugin.getInvasionManager().isAliveParticipant(p) || plugin.getInvasionManager().isSpectator(p)) {
+            event.setKeepInventory(true);
+            event.setKeepLevel(true);
+            event.getDrops().clear();
+            event.setDroppedExp(0);
         }
     }
 
@@ -76,7 +83,6 @@ public class ArenaPlayerListener implements Listener {
                 Location spawnLoc = plugin.getInvasionManager().getArenaSpawnLocation();
                 if (spawnLoc != null) {
                     event.setRespawnLocation(spawnLoc);
-
                     Bukkit.getScheduler().runTaskLater(plugin, () -> {
                         if (p.isOnline() && plugin.getInvasionManager().isInvasionActive() && plugin.getInvasionManager().hasRemainingLives(p)) {
                             p.teleport(spawnLoc);
@@ -99,11 +105,9 @@ public class ArenaPlayerListener implements Listener {
                 plugin.getInvasionManager().clearPlayerInvasionItems(p);
             }
         } else {
-            // No participa o fue eliminado: limpiar cualquier ítem de invasión
             plugin.getInvasionManager().clearPlayerInvasionItems(p);
         }
 
-        // Fix crítico para Purpur/Paper: Resetear visibilidad y paquetes de entidad para evitar jugadores fantasma/invisibles
         Bukkit.getScheduler().runTaskLater(plugin, () -> {
             if (p.isOnline()) {
                 p.setInvisible(false);
@@ -118,7 +122,13 @@ public class ArenaPlayerListener implements Listener {
         Player p = event.getPlayer();
         p.setInvisible(false);
         p.removePotionEffect(PotionEffectType.INVISIBILITY);
+
+        if (p.getGameMode() == GameMode.SPECTATOR && !plugin.getInvasionManager().isSpectator(p)) {
+            p.setGameMode(GameMode.SURVIVAL);
+        }
+
         plugin.getInvasionManager().clearPlayerInvasionItems(p);
+        plugin.getStatsCacheService().onPlayerJoin(p);
         Bukkit.getScheduler().runTaskLater(plugin, () -> {
             if (p.isOnline()) {
                 plugin.getInvasionManager().refreshPlayerVisibility(p);
@@ -132,14 +142,17 @@ public class ArenaPlayerListener implements Listener {
         if (plugin.getInvasionManager().isSpectator(p)) {
             plugin.getInvasionManager().getReviveManager().removeSpectator(p);
         }
+        if (p.getGameMode() == GameMode.SPECTATOR) {
+            p.setGameMode(GameMode.SURVIVAL);
+        }
         plugin.getInvasionManager().clearPlayerInvasionItems(p);
         plugin.getInvasionManager().handlePlayerLeave(p, false, "Has salido del servidor.");
+        plugin.getStatsCacheService().onPlayerQuit(p.getUniqueId());
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onPlayerMove(PlayerMoveEvent event) {
         Location to = event.getTo();
-        if (to == null) return;
         Location from = event.getFrom();
         if (from.getBlockX() == to.getBlockX() &&
             from.getBlockY() == to.getBlockY() &&
@@ -150,7 +163,6 @@ public class ArenaPlayerListener implements Listener {
         ArenaData arena = plugin.getInvasionManager().getArenaData();
         if (arena == null || arena.toLocation() == null) return;
 
-        // Fail-fast si el jugador está en otro mundo del servidor survival
         if (to.getWorld() == null || !to.getWorld().getName().equals(arena.worldName())) {
             return;
         }
@@ -160,7 +172,6 @@ public class ArenaPlayerListener implements Listener {
         boolean isInside = arena.isInside(to);
 
         if (plugin.getInvasionManager().isInvasionActive()) {
-            // Espectador que intenta salir del radio de la arena
             if (plugin.getInvasionManager().isSpectator(p)) {
                 if (!isInside) {
                     event.setTo(from.setDirection(to.getDirection()));
@@ -169,7 +180,6 @@ public class ArenaPlayerListener implements Listener {
                 }
             }
 
-            // Un jugador no participante o eliminado intenta entrar físicamente a la arena
             if (!wasInside && isInside) {
                 if (!plugin.getInvasionManager().isAliveParticipant(p) && !plugin.getInvasionManager().isSpectator(p) && !p.hasPermission("zombieinvasion.bypass")) {
                     event.setTo(from.setDirection(to.getDirection()));
@@ -182,20 +192,14 @@ public class ArenaPlayerListener implements Listener {
                 }
             }
 
-            // Participante vivo que intenta cruzar los límites hacia afuera (radio o altura/techo)
-            if (plugin.getInvasionManager().isAliveParticipant(p)) {
-                if (!isInside) {
-                    plugin.getInvasionManager().handlePlayerLeave(p, false, "¡Saliste de los límites de la arena (radio o altura/techo)! Has sido expulsado de la invasión.");
-                }
+            if (plugin.getInvasionManager().isAliveParticipant(p) && !isInside) {
+                plugin.getInvasionManager().handlePlayerLeave(p, false, "¡Saliste de los límites de la arena (radio o altura/techo)! Has sido expulsado de la invasión.");
             }
         } else if (plugin.getInvasionManager().isLobbyActive()) {
-            if (plugin.getInvasionManager().isParticipant(p)) {
-                if (!isInside) {
-                    plugin.getInvasionManager().handlePlayerLeave(p, false, "Saliste de la arena durante la cuenta regresiva del lobby.");
-                }
+            if (plugin.getInvasionManager().isParticipant(p) && !isInside) {
+                plugin.getInvasionManager().handlePlayerLeave(p, false, "Saliste de la arena durante la cuenta regresiva del lobby.");
             }
         } else {
-            // Inactivo: el primer jugador en entrar inicia el lobby
             if (!wasInside && isInside) {
                 plugin.getInvasionManager().handlePlayerEnterArena(p);
             }
@@ -205,7 +209,6 @@ public class ArenaPlayerListener implements Listener {
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onPlayerTeleport(PlayerTeleportEvent event) {
         Location to = event.getTo();
-        if (to == null) return;
         Location from = event.getFrom();
 
         ArenaData arena = plugin.getInvasionManager().getArenaData();
@@ -216,15 +219,12 @@ public class ArenaPlayerListener implements Listener {
         boolean isInside = arena.isInside(to);
 
         if (plugin.getInvasionManager().isInvasionActive()) {
-            if (plugin.getInvasionManager().isSpectator(p)) {
-                if (!isInside) {
-                    event.setCancelled(true);
-                    p.sendMessage(ColorUtil.colorize("&c[!] Como espectador no puedes teletransportarte fuera de la arena."));
-                    return;
-                }
+            if (plugin.getInvasionManager().isSpectator(p) && !isInside) {
+                event.setCancelled(true);
+                p.sendMessage(ColorUtil.colorize("&c[!] Como espectador no puedes teletransportarte fuera de la arena."));
+                return;
             }
 
-            // Intento de teletransporte hacia dentro de la arena (/back, /warp, /tp, perlas, etc.)
             if (isInside && !plugin.getInvasionManager().isAliveParticipant(p) && !plugin.getInvasionManager().isSpectator(p) && !p.hasPermission("zombieinvasion.bypass")) {
                 event.setCancelled(true);
                 if (plugin.getInvasionManager().isEliminated(p)) {
@@ -235,12 +235,8 @@ public class ArenaPlayerListener implements Listener {
                 return;
             }
 
-            // Participante vivo que se teletransporta fuera de la arena
-            if (plugin.getInvasionManager().isAliveParticipant(p)) {
-                if (!isInside) {
-                    plugin.getInvasionManager().handlePlayerLeave(p, false, "¡Te teletransportaste fuera de los límites de la arena (radio o altura/techo)! Has sido expulsado de la invasión.");
-                    return;
-                }
+            if (plugin.getInvasionManager().isAliveParticipant(p) && !isInside) {
+                plugin.getInvasionManager().handlePlayerLeave(p, false, "¡Te teletransportaste fuera de los límites de la arena (radio o altura/techo)! Has sido expulsado de la invasión.");
             }
         } else if (plugin.getInvasionManager().isLobbyActive()) {
             if (plugin.getInvasionManager().isParticipant(p) && !isInside) {
@@ -257,7 +253,7 @@ public class ArenaPlayerListener implements Listener {
     public void onPlayerToggleSneak(PlayerToggleSneakEvent event) {
         Player p = event.getPlayer();
         if (!plugin.getInvasionManager().isInvasionActive()) return;
-        if (!plugin.getInvasionManager().isAliveParticipant(p) && !p.isOp()) return;
+        if (!plugin.getInvasionManager().isAliveParticipant(p)) return;
 
         ReviveManager rm = plugin.getInvasionManager().getReviveManager();
         if (rm == null) return;

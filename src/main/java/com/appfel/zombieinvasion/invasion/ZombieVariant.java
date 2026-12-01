@@ -1,6 +1,7 @@
 package com.appfel.zombieinvasion.invasion;
 
 import com.appfel.zombieinvasion.ZombieInvasionPlugin;
+import com.appfel.zombieinvasion.utils.ArenaLocationUtil;
 import com.appfel.zombieinvasion.utils.ColorUtil;
 import org.bukkit.Color;
 import org.bukkit.Location;
@@ -10,6 +11,7 @@ import org.bukkit.Particle;
 import org.bukkit.Sound;
 import org.bukkit.attribute.Attribute;
 import org.bukkit.entity.Arrow;
+import org.bukkit.entity.Entity;
 import org.bukkit.entity.EntityType;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
@@ -26,6 +28,7 @@ import org.bukkit.potion.PotionEffectType;
 import org.bukkit.Bukkit;
 import org.bukkit.util.Vector;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -83,6 +86,16 @@ public sealed interface ZombieVariant permits
             }
         }
         return nearest;
+    }
+
+    /**
+     * Normaliza un vector de forma segura evitando NaN si su longitud es casi nula.
+     */
+    static Vector safeNormalize(Vector v, Vector fallback) {
+        if (v == null || v.lengthSquared() <= 1e-4) {
+            return fallback != null ? fallback.clone() : new Vector(0, 0, 0);
+        }
+        return v.normalize();
     }
 
     // Métodos retrocompatibles
@@ -214,12 +227,15 @@ final class EnderZombie implements ZombieVariant {
                 proj.remove();
             }
 
+            var im = ZombieInvasionPlugin.getInstance() != null ? ZombieInvasionPlugin.getInstance().getInvasionManager() : null;
+            ArenaData arena = im != null ? im.getArenaData() : null;
+
             if (event.getDamager() instanceof Player p) {
-                teleportBehind(zombie, p, null);
+                teleportBehind(zombie, p, arena);
             } else if (event.getDamager() instanceof Projectile proj && proj.getShooter() instanceof Player p) {
-                teleportBehind(zombie, p, null);
+                teleportBehind(zombie, p, arena);
             } else {
-                teleportRandomNear(zombie, 4.0);
+                teleportRandomNear(zombie, 4.0, arena);
             }
         }
     }
@@ -238,19 +254,24 @@ final class EnderZombie implements ZombieVariant {
 
     private void teleportBehind(Zombie zombie, Player target, ArenaData arena) {
         Location targetLoc = target.getLocation();
-        Vector dir = targetLoc.getDirection().normalize().multiply(-2.0);
+        Vector dir = ZombieVariant.safeNormalize(targetLoc.getDirection(), new Vector(1, 0, 0)).multiply(-2.0);
         Location behind = targetLoc.clone().add(dir);
         behind.setY(targetLoc.getY());
 
         if (arena != null && !arena.isInside(behind)) {
-            behind = targetLoc.clone().add(targetLoc.getDirection().normalize().multiply(1.5));
+            behind = targetLoc.clone().add(ZombieVariant.safeNormalize(targetLoc.getDirection(), new Vector(1, 0, 0)).multiply(1.5));
             if (!arena.isInside(behind)) return;
         }
 
-        // Asegurar que el bloque sea seguro
+        // Asegurar que el bloque sea seguro y transitable
         if (behind.getBlock().isSolid()) {
             behind.setY(behind.getY() + 1.0);
         }
+        if (!ArenaLocationUtil.isPassable(behind.getBlock())
+                || !ArenaLocationUtil.isPassable(behind.clone().add(0, 1.0, 0).getBlock())) {
+            return;
+        }
+        if (arena != null && !arena.isInside(behind)) return;
 
         zombie.getWorld().spawnParticle(Particle.REVERSE_PORTAL, zombie.getLocation().add(0, 1, 0), 15, 0.2, 0.4, 0.2, 0.1);
         zombie.teleport(behind);
@@ -259,10 +280,15 @@ final class EnderZombie implements ZombieVariant {
         zombie.getWorld().playSound(behind, Sound.ENTITY_ENDERMAN_SCREAM, 0.6f, 1.4f);
     }
 
-    private void teleportRandomNear(Zombie zombie, double radius) {
+    private void teleportRandomNear(Zombie zombie, double radius, ArenaData arena) {
         Location loc = zombie.getLocation().clone();
         double angle = ThreadLocalRandom.current().nextDouble(0, Math.PI * 2);
         loc.add(Math.cos(angle) * radius, 0, Math.sin(angle) * radius);
+        if (arena != null && !arena.isInside(loc)) return;
+        if (!ArenaLocationUtil.isPassable(loc.getBlock())
+                || !ArenaLocationUtil.isPassable(loc.clone().add(0, 1.0, 0).getBlock())) {
+            return;
+        }
         zombie.teleport(loc);
         zombie.getWorld().playSound(loc, Sound.ENTITY_ENDERMAN_TELEPORT, 1.0f, 1.2f);
     }
@@ -335,10 +361,11 @@ final class ExplosiveZombie implements ZombieVariant {
         // Partículas de mecha continua
         zombie.getWorld().spawnParticle(Particle.SMOKE, zombie.getLocation().add(0, 1.8, 0), 2, 0.1, 0.1, 0.1, 0.02);
 
-        // Estado de mecha en PDC
+        // Estado de mecha en PDC usando llaves cacheadas
         var pdc = zombie.getPersistentDataContainer();
-        NamespacedKey primedKey = new NamespacedKey(ZombieInvasionPlugin.getInstance(), "explosive_primed");
-        NamespacedKey fuseKey = new NamespacedKey(ZombieInvasionPlugin.getInstance(), "explosive_fuse");
+        NamespacedKey primedKey = InvasionKeys.EXPLOSIVE_PRIMED;
+        NamespacedKey fuseKey = InvasionKeys.EXPLOSIVE_FUSE;
+        if (primedKey == null || fuseKey == null) return;
 
         boolean isPrimed = pdc.getOrDefault(primedKey, PersistentDataType.BYTE, (byte) 0) == (byte) 1;
 
@@ -402,15 +429,23 @@ final class ExplosiveZombie implements ZombieVariant {
 
                 player.damage(finalDmg, zombie);
 
-                // Empuje vectorial
-                Vector push = player.getLocation().toVector().subtract(loc.toVector()).normalize().multiply(0.85);
+                // Empuje vectorial seguro ante distancia 0
+                Vector push = ZombieVariant.safeNormalize(
+                    player.getLocation().toVector().subtract(loc.toVector()),
+                    new Vector(0, 1, 0)
+                ).multiply(0.85);
                 push.setY(0.42);
                 player.setVelocity(push);
             }
             // Si nearby es Zombie, Boss o Mob, NO SE HACE NADA (Fuego amigo = 0)
         }
 
+        UUID zombieId = zombie.getUniqueId();
         zombie.remove();
+        var plugin = ZombieInvasionPlugin.getInstance();
+        if (plugin != null && plugin.getInvasionManager() != null) {
+            plugin.getInvasionManager().onZombieDeath(zombieId);
+        }
     }
 }
 
@@ -558,10 +593,14 @@ final class ToxicSpitterZombie implements ZombieVariant {
 
         if (nearest != null) {
             Location eye = zombie.getEyeLocation();
-            Vector dir = nearest.getLocation().add(0, 1.0, 0).toVector().subtract(eye.toVector()).normalize().multiply(1.3);
+            Vector dir = ZombieVariant.safeNormalize(
+                nearest.getLocation().add(0, 1.0, 0).toVector().subtract(eye.toVector()),
+                eye.getDirection()
+            ).multiply(1.3);
             dir.setY(dir.getY() + 0.15); // Ligera parábola
 
-            Snowball spit = (Snowball) zombie.getWorld().spawnEntity(eye.add(dir.clone().normalize().multiply(0.8)), EntityType.SNOWBALL);
+            Vector offset = ZombieVariant.safeNormalize(dir.clone(), eye.getDirection()).multiply(0.8);
+            Snowball spit = (Snowball) zombie.getWorld().spawnEntity(eye.add(offset), EntityType.SNOWBALL);
             spit.setShooter(zombie);
             spit.setVelocity(dir);
             spit.setItem(new ItemStack(Material.SLIME_BALL));
@@ -644,6 +683,9 @@ final class NecromancerZombie implements ZombieVariant {
 
             Zombie minion = (Zombie) loc.getWorld().spawnEntity(spawnLoc, EntityType.ZOMBIE);
             minion.setBaby();
+            minion.setRemoveWhenFarAway(false);
+            minion.addPotionEffect(new PotionEffect(PotionEffectType.FIRE_RESISTANCE, Integer.MAX_VALUE, 0, false, false));
+            minion.setVisualFire(false);
             minion.customName(ColorUtil.parse("<gradient:#aa00ff:#ff00ea><b>Esbirro de la Plaga</b></gradient>"));
             minion.setCustomNameVisible(true);
 
@@ -657,6 +699,7 @@ final class NecromancerZombie implements ZombieVariant {
             if (speed != null) speed.setBaseValue(speed.getBaseValue() * 1.25);
 
             ZombieVariant.equipDyedHelmet(minion, Color.fromRGB(80, 0, 120));
+            minion.getPersistentDataContainer().set(InvasionKeys.INVASION_MOB, PersistentDataType.BOOLEAN, true);
             minion.getPersistentDataContainer().set(InvasionKeys.NECRO_MINION, PersistentDataType.STRING, zombie.getUniqueId().toString());
 
             ZombieInvasionPlugin.getInstance().getInvasionManager().getActiveZombies().add(minion.getUniqueId());
@@ -676,14 +719,20 @@ final class NecromancerZombie implements ZombieVariant {
         zombie.getWorld().spawnParticle(Particle.SOUL, zombie.getLocation().add(0, 1, 0), 25, 0.5, 0.5, 0.5, 0.1);
         zombie.getWorld().playSound(zombie.getLocation(), Sound.ENTITY_FIREWORK_ROCKET_BLAST, 1.0f, 0.8f);
 
-        // Limpiar esbirros vivos asociados a este nigromante
+        // Limpiar únicamente esbirros activos asociados a este nigromante (O(activeZombies), sin escanear el mundo)
+        var plugin = ZombieInvasionPlugin.getInstance();
+        if (plugin == null || plugin.getInvasionManager() == null) return;
+        var im = plugin.getInvasionManager();
         String ownerId = zombie.getUniqueId().toString();
-        for (LivingEntity e : zombie.getWorld().getLivingEntities()) {
+
+        for (UUID activeId : new ArrayList<>(im.getActiveZombies())) {
+            Entity e = Bukkit.getEntity(activeId);
             if (e instanceof Zombie z && z.getPersistentDataContainer().has(InvasionKeys.NECRO_MINION, PersistentDataType.STRING)) {
                 String val = z.getPersistentDataContainer().get(InvasionKeys.NECRO_MINION, PersistentDataType.STRING);
                 if (ownerId.equals(val)) {
                     z.getWorld().spawnParticle(Particle.SMOKE, z.getLocation().add(0, 0.5, 0), 10, 0.2, 0.2, 0.2, 0.05);
                     z.remove();
+                    im.onZombieDeath(activeId);
                 }
             }
         }
@@ -845,9 +894,12 @@ final class VortexZombie implements ZombieVariant {
         boolean pulled = false;
 
         for (Player p : (participants != null ? participants : zombie.getWorld().getPlayers())) {
-            if (p != null && p.isOnline() && !p.isDead()) {
+            if (p != null && p.isOnline() && !p.isDead() && p.getWorld().equals(zLoc.getWorld())) {
                 if (zLoc.distanceSquared(p.getLocation()) <= (radius * radius)) {
-                    Vector pull = zLoc.toVector().subtract(p.getLocation().toVector()).normalize().multiply(0.48);
+                    Vector pull = ZombieVariant.safeNormalize(
+                        zLoc.toVector().subtract(p.getLocation().toVector()),
+                        new Vector(0, 1, 0)
+                    ).multiply(0.48);
                     pull.setY(0.20);
                     p.setVelocity(pull);
                     p.spawnParticle(Particle.PORTAL, p.getLocation().add(0, 1, 0), 15, 0.3, 0.3, 0.3, 0.1);
@@ -935,9 +987,19 @@ final class PhantomZombie implements ZombieVariant {
             zombie.getWorld().spawnParticle(Particle.POOF, zombie.getLocation().add(0, 1, 0), 10, 0.2, 0.2, 0.2, 0.05);
             zombie.getWorld().playSound(zombie.getLocation(), Sound.ENTITY_PHANTOM_BITE, 1.0f, 0.8f);
 
-            // Reposicionamiento lateral
-            Vector side = zombie.getLocation().getDirection().crossProduct(new Vector(0, 1, 0)).normalize().multiply(3.0);
-            zombie.teleport(zombie.getLocation().add(side));
+            // Reposicionamiento lateral seguro dentro de la arena y sin atravesar muros
+            Vector side = ZombieVariant.safeNormalize(
+                zombie.getLocation().getDirection().crossProduct(new Vector(0, 1, 0)),
+                new Vector(1, 0, 0)
+            ).multiply(3.0);
+            Location dest = zombie.getLocation().clone().add(side);
+            var im = ZombieInvasionPlugin.getInstance() != null ? ZombieInvasionPlugin.getInstance().getInvasionManager() : null;
+            ArenaData arena = im != null ? im.getArenaData() : null;
+            if ((arena == null || arena.isInside(dest))
+                    && ArenaLocationUtil.isPassable(dest.getBlock())
+                    && ArenaLocationUtil.isPassable(dest.clone().add(0, 1.0, 0).getBlock())) {
+                zombie.teleport(dest);
+            }
         }
     }
 
@@ -970,8 +1032,10 @@ final class TankZombie implements ZombieVariant {
 
         double hp = config.getDouble("health", 60.0);
         var attr = zombie.getAttribute(Attribute.GENERIC_MAX_HEALTH);
-        if (attr != null) attr.setBaseValue(hp);
-        zombie.setHealth(hp);
+        if (attr != null) {
+            attr.setBaseValue(hp);
+            zombie.setHealth(Math.min(hp, attr.getValue()));
+        }
 
         var knockback = zombie.getAttribute(Attribute.GENERIC_KNOCKBACK_RESISTANCE);
         if (knockback != null) knockback.setBaseValue(1.0);
